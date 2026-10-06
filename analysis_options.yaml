@@ -1,0 +1,27 @@
+# Configuración de análisis estático de Qbola.
+#
+# Objetivo: código limpio, predecible y con dependencias controladas.
+# Regla arquitectónica de P0: lib/core y lib/domain NO pueden importar
+# flutter, dart:io, dart:ffi, plugins ni APIs de plataforma.
+# Esa regla se verifica automáticamente en test/architecture/domain_purity_test.dart.
+
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    # Tipado estricto: evita casts/implicaciones silenciosas.
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    # Reglas adicionales razonables, alineadas con "código limpio y predecible".
+    always_declare_return_types: true
+    prefer_single_quotes: true
+    avoid_print: true
+    annotate_overrides: true
+    avoid_empty_else: true
+    unnecessary_this: true
+    prefer_final_locals: true
+    directives_ordering: true

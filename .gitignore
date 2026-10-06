@@ -1,0 +1,60 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Binarios nativos descargados para el PoC local (no versionar; CI los descarga).
+# Ver docs/p1-0-auditoria-cripto.md.
+/tool/libsodium/
+
+# Herramientas de smoke test de T4 (Node). No forman parte del runtime Flutter.
+# Ver docs/p2-2-paso3-supabase.md §11.
+/node_modules/
+/package.json
+/package-lock.json
+
+# El APK de la landing NO se versiona: se publica como asset de un GitHub
+# Release y la web apunta a esa URL. Así el historial de git no crece con
+# cada versión (~92 MB cada una). Ver landing/release.ps1.
+/landing/assets/downloads/*.apk

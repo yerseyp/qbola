@@ -1,0 +1,1735 @@
+
+# 1. Visión del proyecto
+
+La aplicación será un sistema de comunicación privado, gratuito, sin publicidad y sin dependencia de servidores centrales.
+
+Su evolución prevista será:
+
+**Fase inicial**
+→ mensajería privada P2P
+
+**Fase intermedia**
+→ red comunitaria P2P con dispositivos que pueden actuar como relays
+
+**Fase avanzada**
+→ infraestructura descentralizada de comunicación capaz de transportar mensajes entre personas mediante múltiples dispositivos intermedios.
+
+La aplicación deberá funcionar incluso sin Internet cuando existan usuarios cercanos con métodos de comunicación compatibles.
+
+El usuario no necesita conocer cómo se transporta un mensaje.
+
+La aplicación decidirá automáticamente el mejor transporte disponible.
+
+---
+
+# 2. Principios no negociables
+
+## 2.1 Privacidad
+
+Todo contenido privado deberá estar cifrado de extremo a extremo.
+
+Esto incluye:
+
+- mensajes de texto;
+- audios;
+- imágenes;
+- vídeos;
+- documentos;
+- archivos;
+- contactos compartidos;
+- llamadas;
+- mensajes de grupo.
+
+Un relay jamás deberá poder leer el contenido que transporta.
+
+---
+
+## 2.2 Sin cuenta tradicional
+
+No habrá:
+
+- número de teléfono obligatorio;
+- correo electrónico obligatorio;
+- contraseña de servidor;
+- cuenta central;
+- perfil almacenado en un servidor propio.
+
+Cada instalación genera una identidad criptográfica permanente.
+
+El usuario puede asociar:
+
+- nombre/alias;
+- avatar no necesariamente personal;
+- identificador criptográfico;
+- QR;
+- información mínima de perfil.
+
+---
+
+# 3. Modelo de identidad
+
+La identidad no debe ser simplemente una clave Ed25519 utilizada para todo.
+
+Se debe separar:
+
+**Identidad de largo plazo**
+
+de
+
+**claves de sesión/transporte**
+
+y
+
+**claves de cifrado de mensajes**.
+
+La identidad permanente sirve para reconocer al usuario.
+
+Las claves efímeras deben utilizarse para las sesiones y mecanismos que requieran secreto hacia adelante.
+
+La arquitectura criptográfica concreta deberá utilizar protocolos y primitivas existentes y ampliamente revisados, no algoritmos inventados por el proyecto.
+
+---
+
+# 4. Incorporación de contactos
+
+El método principal será:
+
+**QR presencial**
+
+o
+
+**código temporal compartido por otro medio**.
+
+También se podrá importar un código recibido mediante:
+
+- WhatsApp;
+- Telegram;
+- Bluetooth;
+- archivo;
+- otro medio compatible.
+
+Un código temporal deberá tener:
+
+- expiración configurable;
+- nonce/aleatoriedad criptográfica;
+- información mínima;
+- autenticidad verificable;
+- protección contra reutilización;
+- posibilidad de varios intentos antes de establecer correctamente la relación;
+- invalidación después de su vinculación.
+
+Nunca se debe utilizar un código corto como secreto criptográfico único.
+
+---
+
+# 5. Modelo de contactos
+
+Los contactos tendrán estados diferentes:
+
+1. desconocido;
+2. solicitud pendiente;
+3. contacto aceptado;
+4. bloqueado.
+
+Bloquear deberá poder impedir:
+
+- mensajes;
+- llamadas;
+- descubrimiento;
+- solicitudes futuras;
+- participación como relay según las reglas de privacidad.
+
+Eliminar contacto y eliminar conversación serán operaciones diferentes.
+
+---
+
+# 6. Mensajería
+
+Se soportarán:
+
+- texto;
+- audio;
+- imágenes;
+- vídeo;
+- documentos;
+- archivos arbitrarios;
+- contactos;
+- reacciones.
+
+No se incluirá ubicación como función básica inicialmente.
+
+Funciones:
+
+- responder;
+- citar;
+- editar;
+- eliminar para mí;
+- eliminar para todos cuando sea técnicamente posible;
+- copiar;
+- reenviar;
+- reaccionar;
+- selección múltiple;
+- favoritos.
+
+---
+
+# 7. Estados de mensaje
+
+La interfaz utilizará un modelo simple:
+
+**✓**
+→ aceptado/registrado localmente
+
+**✓✓**
+→ confirmado por el destinatario cuando exista la confirmación correspondiente.
+
+Los detalles internos pueden ser mucho más ricos:
+
+- local;
+- en cola;
+- enviado;
+- recibido por relay;
+- entregado;
+- leído;
+- expirado;
+- fallido.
+
+Pero el usuario normal no debe verse obligado a comprenderlos.
+
+El modo avanzado podrá mostrar información adicional.
+
+---
+
+# 8. Núcleo de transporte
+
+Esta es una de las decisiones arquitectónicas principales.
+
+La aplicación tendrá una abstracción:
+
+`Transport`
+
+y múltiples implementaciones:
+
+```text
+Transport
+ ├── InternetTransport
+ ├── LocalNetworkTransport
+ ├── WifiDirectTransport
+ ├── BluetoothLETransport
+ ├── BluetoothClassicTransport
+ ├── HotspotTransport
+ └── FutureTransport
+```
+
+El sistema de mensajería no debe saber si el mensaje viajó por Bluetooth o Internet.
+
+Por ejemplo:
+
+```text
+Message
+   ↓
+Encryption
+   ↓
+Envelope
+   ↓
+Routing
+   ↓
+Transport Selection
+   ↓
+Available Transport
+```
+
+Esto permite cambiar la red sin cambiar la lógica de mensajes.
+
+---
+
+# 9. Regla fundamental de routing
+
+Cuando A quiere comunicarse con B:
+
+### Prioridad 1
+
+Intentar:
+
+**A → B directamente**
+
+si ambos tienen conectividad adecuada.
+
+### Prioridad 2
+
+Si la conexión directa no funciona:
+
+**A → Relay → B**
+
+### Prioridad 3
+
+Si es necesario:
+
+**A → Relay 1 → Relay 2 → ... → B**
+
+Los relays solamente transportan paquetes cifrados.
+
+---
+
+# 10. Una corrección técnica importante
+
+El proyecto no puede asumir:
+
+> "P2P significa que dos teléfonos con Internet siempre pueden conectarse directamente."
+
+No funciona así.
+
+Los teléfonos normalmente están detrás de NAT, firewalls, redes móviles y restricciones del sistema operativo.
+
+Por tanto, la arquitectura debe tratar la conectividad directa como:
+
+**preferida, pero no garantizada.**
+
+Y debe tener mecanismos de descubrimiento y establecimiento de ruta alternativos.
+
+---
+
+# 11. El problema del bootstrap
+
+Existe otra consecuencia importante de la decisión:
+
+**No queremos ningún servidor externo de bootstrap/DHT.**
+
+Eso significa que una red global no puede descubrir mágicamente a una persona que nunca ha conocido.
+
+Por tanto, el descubrimiento inicial de un usuario lejano tendrá que producirse mediante mecanismos como:
+
+- QR;
+- código temporal;
+- enlace;
+- intercambio previo de identidad;
+- contactos conocidos;
+- intercambio de información de routing entre peers;
+- descubrimiento oportunista.
+
+Una DHT completamente descentralizada puede utilizarse posteriormente como mecanismo experimental, pero no debe convertirse en una dependencia obligatoria para que la aplicación funcione.
+
+---
+
+# 12. Routing distribuido
+
+Los dispositivos podrán mantener una pequeña tabla de routing.
+
+Nunca deberá almacenarse más información de la necesaria.
+
+Ejemplo conceptual:
+
+```text
+Peer ID
+Next Hop
+Last Seen
+Path Quality
+Transport
+TTL
+Confidence
+```
+
+La información debe estar:
+
+- limitada;
+- expirable;
+- autenticada;
+- minimizada;
+- protegida contra manipulación.
+
+No se debe intentar mantener una visión global permanente de toda la red.
+
+---
+
+# 13. Multi-hop
+
+La aplicación permitirá múltiples saltos.
+
+Pero:
+
+**"sin límite conceptual" ≠ "sin límite técnico".**
+
+Para evitar loops, tormentas y consumo excesivo deberá existir un TTL/hop limit.
+
+Ejemplo:
+
+```text
+HopLimit = 8
+```
+
+El valor final deberá determinarse mediante pruebas reales.
+
+Un paquete que supere el límite se descarta.
+
+---
+
+# 14. Relay
+
+Cualquier dispositivo podrá convertirse en relay según las preferencias del usuario.
+
+Pero la aplicación debe proteger al propietario del dispositivo.
+
+Aunque el usuario haya elegido inicialmente "relay siempre que exista conexión", la implementación deberá incorporar:
+
+- límites de almacenamiento;
+- TTL;
+- límites de paquetes;
+- límites por peer;
+- protección anti-spam;
+- límites de batería;
+- límites de CPU;
+- estadísticas de consumo;
+- capacidad de desactivar relay.
+
+El usuario debe poder ver:
+
+**"Hoy retransmitiste X mensajes y consumiste aproximadamente Y MB."**
+
+---
+
+# 15. Store-and-forward
+
+Cuando el destinatario no esté disponible, un relay podrá almacenar temporalmente un mensaje cifrado.
+
+El mensaje tendrá:
+
+- TTL;
+- tamaño máximo;
+- identificador;
+- destinatario;
+- información de routing mínima;
+- ciphertext.
+
+Cuando el destinatario aparezca:
+
+```text
+Relay
+ ↓
+Entrega
+ ↓
+Confirmación
+ ↓
+Eliminación del relay
+```
+
+No se almacenará indefinidamente.
+
+---
+
+# 16. Mensajería offline
+
+Cada mensaje tendrá una cola local.
+
+Ejemplo:
+
+```text
+OUTBOX
+ ↓
+Waiting
+ ↓
+Find suitable transport
+ ↓
+Attempt delivery
+ ↓
+ACK
+ ↓
+Complete
+```
+
+Si no existe ruta:
+
+**"Sin conexión"**
+
+y el mensaje permanecerá pendiente.
+
+Cuando aparezca una conexión válida, se enviará automáticamente, respetando las políticas de ahorro extremo.
+
+---
+
+# 17. Wi-Fi sin Internet
+
+Una red Wi-Fi sin Internet podrá utilizarse.
+
+Pero únicamente cuando exista otro usuario compatible.
+
+Ejemplo:
+
+```text
+Wi-Fi router
+       ↓
+sin Internet
+       ↓
+Peer A ←→ Peer B
+```
+
+No se debe asumir que tener Wi-Fi equivale a tener Internet.
+
+El motor de conectividad distinguirá:
+
+- Wi-Fi + Internet;
+- Wi-Fi sin Internet;
+- Wi-Fi Direct;
+- hotspot;
+- LAN;
+- Bluetooth;
+- Internet móvil.
+
+Android proporciona APIs específicas para Wi-Fi Direct y descubrimiento de servicios P2P; esto permite comunicación entre dispositivos cercanos sin necesitar un punto de acceso convencional.
+
+---
+
+# 18. Bluetooth
+
+Bluetooth se utilizará principalmente como transporte local de bajo consumo y para descubrimiento/intercambio cuando corresponda.
+
+No se debe diseñar el sistema suponiendo que Bluetooth funcionará permanentemente en segundo plano.
+
+Android e iOS tienen restricciones propias sobre ejecución en segundo plano.
+
+En iOS, Core Bluetooth ofrece capacidades de comunicación BLE, pero las actividades disponibles en background dependen de los modos y condiciones de ejecución de la plataforma.
+
+Por tanto:
+
+**BLE será un transporte oportunista, no una garantía universal de mesh permanente.**
+
+---
+
+# 19. Arquitectura de conectividad por capacidades
+
+Cada dispositivo anunciará internamente algo parecido a:
+
+```text
+Capabilities:
+
+internet
+wifi
+wifiDirect
+bluetoothLE
+bluetoothClassic
+localNetwork
+backgroundRelay
+voice
+video
+maxMessageSize
+batteryState
+dataPolicy
+```
+
+El motor de routing decidirá qué puede hacer realmente ese dispositivo.
+
+Esto permite que un teléfono antiguo siga funcionando para:
+
+**texto + relay básico**
+
+aunque no pueda realizar:
+
+**videollamada + mesh avanzado**.
+
+---
+
+# 20. Motor de ahorro de datos
+
+Existirá un componente central:
+
+`DataPolicyEngine`
+
+que decidirá:
+
+- si se puede utilizar datos móviles;
+- cuánto tráfico queda disponible;
+- qué tipos de contenido tienen prioridad;
+- qué bitrate utilizar;
+- cuándo comprimir;
+- cuándo esperar;
+- cuándo bloquear determinado tráfico.
+
+---
+
+# 21. Presupuesto diario
+
+El usuario podrá definir:
+
+**Límite diario de datos**
+
+y reglas cuando se alcance.
+
+Ejemplo:
+
+```text
+500 MB/día
+
+Texto: permitido
+Señalización: permitida
+Audio: permitido
+Imagen: preguntar
+Vídeo: bloqueado
+Videollamadas: bloqueadas
+Relay: limitado
+```
+
+Los valores serán configurables.
+
+---
+
+# 22. Prioridad de tráfico
+
+En condiciones extremas:
+
+```text
+1. Señalización/control
+2. Texto
+3. Audio
+4. Imágenes
+5. Vídeo
+```
+
+Esto será implementado por una cola de prioridad.
+
+---
+
+# 23. Texto
+
+Los textos tendrán:
+
+- protocolo binario;
+- compresión cuando resulte beneficiosa;
+- batching cuando sea conveniente;
+- deduplicación;
+- retransmisión controlada.
+
+No se debe comprimir ciegamente cada mensaje pequeño si la cabecera del algoritmo supera el ahorro conseguido.
+
+El motor elegirá automáticamente.
+
+---
+
+# 24. Audio
+
+El audio utilizará codec adecuado para baja tasa, previsiblemente Opus, sujeto a validación de compatibilidad y consumo.
+
+El bitrate será adaptativo.
+
+La aplicación podrá cambiar automáticamente:
+
+```text
+buena conexión
+↓
+mayor calidad
+
+mala conexión
+↓
+menor bitrate
+
+conexión crítica
+↓
+priorizar texto/señalización
+```
+
+---
+
+# 25. Vídeo
+
+El vídeo tendrá tres objetivos:
+
+1. calidad suficiente;
+2. compatibilidad;
+3. mínimo consumo.
+
+No se fijará arbitrariamente un codec antes de realizar pruebas.
+
+El sistema deberá seleccionar una configuración compatible con el dispositivo y la red.
+
+La videollamada será adaptativa en:
+
+- resolución;
+- FPS;
+- bitrate;
+- calidad;
+- uso de vídeo.
+
+Si la conexión empeora:
+
+```text
+video  → baja resolución
+       → baja FPS
+       → baja bitrate
+       → video desactivado
+       → continúa audio
+```
+
+---
+
+# 26. Límite de videollamada
+
+El usuario podrá definir un máximo de datos por llamada.
+
+Ejemplo:
+
+```text
+Máximo:
+10 MB
+25 MB
+50 MB
+100 MB
+sin límite
+```
+
+Al acercarse al límite:
+
+**advertencia**
+
+y posteriormente:
+
+**degradación o finalización según configuración.**
+
+---
+
+# 27. Objetivo de "menos de 5 MB"
+
+La especificación NO deberá prometer:
+
+**"<5 MB diarios incluso haciendo videollamadas".**
+
+Eso no es técnicamente responsable.
+
+Debe definirse como:
+
+> **Sistema capaz de operar dentro de presupuestos de datos extremadamente bajos mediante políticas adaptativas.**
+
+Una videollamada consume datos en función de duración, bitrate, codec y condiciones de red.
+
+Por tanto, el usuario controla el presupuesto y el sistema adapta la experiencia.
+
+---
+
+# 28. Imágenes
+
+Por defecto:
+
+- generar versión comprimida;
+- conservar posibilidad de enviar original;
+- indicar tamaño;
+- respetar política de datos.
+
+Ejemplo:
+
+```text
+Enviar imagen
+
+○ Comprimida — 180 KB
+○ Original — 3.2 MB
+```
+
+---
+
+# 29. Vídeos enviados
+
+Se permitirá:
+
+- versión comprimida;
+- original.
+
+La aplicación deberá calcular previamente el tamaño estimado y compararlo con la política actual.
+
+---
+
+# 30. Almacenamiento local
+
+No se debe imponer "sin base de datos" por principio.
+
+La prioridad será:
+
+**seguridad + integridad + rendimiento + recuperación.**
+
+La arquitectura recomendada inicialmente será:
+
+```text
+Encrypted Local Store
+        │
+        ├── Message metadata/index
+        ├── Conversations
+        ├── Contacts
+        ├── Routing cache
+        └── Settings
+
+Encrypted Blob Store
+        │
+        ├── Images
+        ├── Audio
+        ├── Video
+        └── Files
+```
+
+La tecnología concreta deberá seleccionarse después de una prueba de rendimiento y seguridad.
+
+---
+
+# 31. Cifrado local
+
+Todo contenido sensible almacenado localmente deberá estar cifrado.
+
+Debe contemplarse:
+
+- claves protegidas por almacenamiento seguro del sistema;
+- separación entre claves;
+- bloqueo de aplicación;
+- rotación cuando corresponda;
+- borrado seguro lógico;
+- protección de archivos temporales;
+- exclusión de medios privados de la galería.
+
+---
+
+# 32. Eliminación
+
+No habrá papelera.
+
+Eliminar significa eliminar del almacenamiento lógico inmediatamente.
+
+Cuando se elimina un mensaje:
+
+- eliminar metadata;
+- eliminar blobs asociados;
+- invalidar referencias;
+- limpiar cachés correspondientes.
+
+---
+
+# 33. Mensajes temporales
+
+Cada conversación podrá definir:
+
+- desactivado;
+- 1 minuto;
+- 5 minutos;
+- 1 hora;
+- 1 día;
+- 7 días;
+- 30 días;
+- personalizado.
+
+La expiración debe ser localmente verificable y, cuando corresponda, comunicada al otro dispositivo mediante metadata autenticada.
+
+---
+
+# 34. Privacidad
+
+Habrá:
+
+**Modo privado**
+
+que podrá:
+
+- ocultar contenido de notificaciones;
+- ocultar conversaciones privadas;
+- solicitar PIN inmediatamente;
+- bloquear capturas donde la plataforma lo permita;
+- ocultar medios de la galería;
+- ocultar información sensible del selector de aplicaciones donde la plataforma lo permita.
+
+No se debe prometer idéntico comportamiento en Android e iOS.
+
+---
+
+# 35. Notificaciones
+
+Por defecto:
+
+**sin contenido del mensaje.**
+
+Ejemplo:
+
+> Nuevo mensaje
+
+y no:
+
+> María: ¿Dónde estás?
+
+---
+
+# 36. Seguridad de identidad
+
+La identidad será permanente.
+
+El cambio de identidad deberá considerarse un evento excepcional.
+
+Si el sistema detecta un cambio de clave de identidad del contacto:
+
+**advertencia de seguridad.**
+
+No deberá actualizar silenciosamente la identidad.
+
+---
+
+# 37. Backup
+
+Google Drive podrá utilizarse únicamente como:
+
+**almacenamiento de backup cifrado de identidad/datos seleccionados.**
+
+No será:
+
+- servidor de mensajes;
+- servidor de routing;
+- servidor de chat;
+- backend de la aplicación.
+
+El archivo almacenado en Drive deberá ser inútil sin el secreto necesario para descifrarlo.
+
+---
+
+# 38. PIN vs recuperación
+
+El PIN de acceso local no debe utilizarse automáticamente como única protección de un backup remoto.
+
+Un PIN corto tiene un espacio de búsqueda pequeño.
+
+La arquitectura deberá separar:
+
+**PIN local**
+
+de
+
+**secreto de recuperación del backup**.
+
+Idealmente:
+
+```text
+PIN
+ ↓
+protección local
+
+Recovery Secret
+ ↓
+backup criptográfico
+```
+
+El mecanismo final deberá utilizar un KDF resistente a ataques offline y parámetros adecuados.
+
+---
+
+# 39. Grupos
+
+Se soportarán grupos.
+
+La arquitectura criptográfica deberá seleccionarse entre un esquema de claves de grupo moderno y ampliamente revisado.
+
+No se debe inventar un sistema casero.
+
+La primera versión deberá limitar técnicamente el tamaño del grupo a un rango probado.
+
+"Sin límite práctico" será un objetivo de producto, no una promesa de escalabilidad infinita.
+
+---
+
+# 40. Llamadas
+
+Inicialmente:
+
+**1:1 únicamente.**
+
+No habrá llamadas grupales.
+
+La arquitectura deberá separar:
+
+```text
+Signaling
+Media
+Encryption
+Transport
+```
+
+La señalización podrá utilizar la red P2P existente.
+
+La llamada no deberá depender de un servidor central propio.
+
+---
+
+# 41. WebRTC
+
+WebRTC puede ser considerado para media en tiempo real, pero no deberá introducirse simplemente porque "es lo habitual".
+
+Primero se deberá comprobar:
+
+- integración con el transporte P2P;
+- señalización sin backend central;
+- NAT traversal;
+- relay;
+- consumo;
+- compatibilidad Android/iOS;
+- comportamiento offline/local.
+
+Si WebRTC requiere infraestructura que contradice la filosofía del proyecto, se deberá separar la solución de llamadas de la mensajería.
+
+---
+
+# 42. Antiabuso
+
+El sistema antiabuso deberá ser distribuido.
+
+No habrá un servidor central que decida quién puede hablar.
+
+El sistema combinará:
+
+- límites de frecuencia;
+- límites por dispositivo;
+- límites por identidad;
+- reputación local;
+- cuotas de relay;
+- TTL;
+- límites de almacenamiento;
+- límites de tamaño;
+- pruebas criptográficas cuando sean necesarias;
+- confianza basada en contactos.
+
+Un usuario deberá poder decidir cuánto de su dispositivo está dispuesto a aportar a la red.
+
+---
+
+# 43. Protección contra spam
+
+Ejemplo:
+
+Un desconocido intenta enviar 500 MB.
+
+El receptor no debe aceptar automáticamente el contenido.
+
+Primero:
+
+```text
+Identity
+ ↓
+Policy
+ ↓
+Rate limit
+ ↓
+Metadata
+ ↓
+User approval
+ ↓
+Content
+```
+
+---
+
+# 44. Distribución
+
+Primera distribución en Cuba:
+
+- APK;
+- Bluetooth;
+- USB;
+- Zapya;
+- transferencia local;
+- otros mecanismos offline.
+
+Posteriormente:
+
+**Google Play**
+
+para usuarios fuera de Cuba y, si las condiciones lo permiten, también dentro de Cuba.
+
+---
+
+# 45. Actualizaciones
+
+Cada APK deberá estar firmado.
+
+Las actualizaciones deberán verificar:
+
+- firma;
+- integridad;
+- versión;
+- compatibilidad;
+- autenticidad del paquete.
+
+Nunca se deberá instalar una actualización simplemente porque "alguien compartió un APK".
+
+El sistema deberá rechazar paquetes no firmados correctamente.
+
+---
+
+# 46. Flutter
+
+Flutter será el framework principal.
+
+Pero la arquitectura no será:
+
+**"todo en Dart".**
+
+Flutter se encargará principalmente de:
+
+- UI;
+- estado;
+- navegación;
+- lógica de aplicación.
+
+Las capacidades específicas de plataforma podrán implementarse mediante:
+
+- Kotlin/Java en Android;
+- Swift/Objective-C en iOS;
+- plugins;
+- platform channels;
+- FFI cuando corresponda.
+
+Flutter permite integrar código específico de plataforma cuando una capacidad no puede resolverse adecuadamente desde Dart.
+
+---
+
+# 47. Compatibilidad de Flutter
+
+La versión objetivo de Flutter y los mínimos de Android/iOS deberán fijarse al comenzar el desarrollo según la versión estable utilizada.
+
+La matriz actual de Flutter soporta Android desde API 24 y iOS desde 15 en su matriz de plataformas soportadas; esto no significa que todos los teléfonos antiguos sean buenos candidatos para todas las funciones de la aplicación.
+
+Por tanto:
+
+**mínimo soportado del framework**
+
+y
+
+**capacidad funcional del dispositivo**
+
+serán conceptos diferentes.
+
+---
+
+# 48. Arquitectura de software
+
+Propuesta:
+
+```text
+lib/
+├── app/
+│   ├── app.dart
+│   ├── router/
+│   ├── theme/
+│   └── localization/
+│
+├── core/
+│   ├── crypto/
+│   ├── storage/
+│   ├── logging/
+│   ├── errors/
+│   └── models/
+│
+├── identity/
+│   ├── keys/
+│   ├── profile/
+│   ├── backup/
+│   └── verification/
+│
+├── messaging/
+│   ├── messages/
+│   ├── conversations/
+│   ├── groups/
+│   ├── outbox/
+│   └── delivery/
+│
+├── network/
+│   ├── transport/
+│   ├── discovery/
+│   ├── routing/
+│   ├── relay/
+│   └── connectivity/
+│
+├── calls/
+│   ├── signaling/
+│   ├── voice/
+│   └── video/
+│
+├── media/
+│   ├── compression/
+│   ├── thumbnails/
+│   └── storage/
+│
+├── data_policy/
+│   ├── budgets/
+│   ├── priorities/
+│   └── adaptation/
+│
+├── contacts/
+├── privacy/
+├── settings/
+└── ui/
+```
+
+---
+
+# 49. Separación por capas
+
+La arquitectura deberá mantener:
+
+```text
+Presentation
+     ↓
+Application
+     ↓
+Domain
+     ↓
+Infrastructure
+```
+
+La UI no deberá acceder directamente a:
+
+- sockets;
+- Bluetooth;
+- SQLite;
+- claves privadas;
+- WebRTC;
+- APIs nativas.
+
+Todo deberá pasar por interfaces bien definidas.
+
+---
+
+# 50. Modelo de mensaje
+
+Conceptualmente:
+
+```text
+Message
+ ├── messageId
+ ├── senderIdentity
+ ├── recipient
+ ├── conversationId
+ ├── createdAt
+ ├── expiresAt
+ ├── contentType
+ ├── encryptedPayload
+ ├── routingMetadata
+ ├── ttl
+ └── signature/authentication data
+```
+
+El contenido real debe estar dentro del payload cifrado.
+
+---
+
+# 51. Envelope
+
+El transporte verá:
+
+```text
+EncryptedEnvelope
+```
+
+y no:
+
+```text
+"Hola María, nos vemos mañana"
+```
+
+El relay debe poder realizar únicamente las operaciones necesarias para transportar el paquete.
+
+---
+
+# 52. Separación entre routing y contenido
+
+El sistema debe minimizar metadata.
+
+Un relay puede necesitar saber:
+
+- dónde intentar entregar;
+- cuándo expira;
+- tamaño;
+- identificador técnico;
+- información mínima para routing.
+
+No debe conocer:
+
+- texto;
+- archivos;
+- contenido de llamadas;
+- claves privadas.
+
+---
+
+# 53. Descubrimiento
+
+Habrá dos modos:
+
+### Manual
+
+"Buscar personas cercanas"
+
+### Visible
+
+"Visible para dispositivos cercanos"
+
+El descubrimiento automático no deberá ejecutarse permanentemente sin control.
+
+Esto protege:
+
+- batería;
+- privacidad;
+- consumo;
+- exposición del dispositivo.
+
+---
+
+# 54. Personas cercanas
+
+La pantalla mostrará:
+
+```text
+Personas cercanas
+
+[ Usuario A ]
+Bluetooth
+Verificar identidad
+
+[ Usuario B ]
+Wi-Fi Direct
+No verificado
+
+[ Usuario C ]
+Relay disponible
+```
+
+La información mostrada deberá respetar las políticas de privacidad configurables.
+
+---
+
+# 55. Interfaz
+
+La interfaz será:
+
+**simple para usuarios normales**
+
+y
+
+**avanzada para usuarios que quieran controlar la red.**
+
+No se debe llenar la pantalla de tecnicismos.
+
+Ejemplo:
+
+Usuario normal:
+
+> Conectado
+
+Usuario avanzado:
+
+> Directo · Wi-Fi · 12 ms · relay disponible
+
+---
+
+# 56. Navegación
+
+La navegación final deberá optimizar:
+
+- chats;
+- contactos;
+- llamadas;
+- personas cercanas;
+- ajustes.
+
+La estructura concreta será definida mediante prototipo antes de implementar la navegación completa.
+
+---
+
+# 57. Pantalla avanzada de red
+
+Podrá mostrar:
+
+```text
+Estado de red
+
+Internet: conectado
+Wi-Fi: disponible
+Bluetooth: activo
+Peers cercanos: 4
+Relays disponibles: 2
+Ruta actual: 3 saltos
+Datos hoy: 4.2 MB
+Límite: 20 MB
+```
+
+Esto será opcional.
+
+---
+
+# 58. Onboarding
+
+El primer inicio debe funcionar sin Internet.
+
+Flujo recomendado:
+
+```text
+Bienvenida
+ ↓
+Crear identidad
+ ↓
+Alias
+ ↓
+Avatar opcional
+ ↓
+PIN local
+ ↓
+Configurar recuperación
+ ↓
+Backup opcional
+ ↓
+Mostrar identidad/QR
+ ↓
+Permisos progresivos
+ ↓
+Modo de datos
+ ↓
+Aplicación lista
+```
+
+Nunca se debe bloquear el primer uso esperando conexión a Internet.
+
+---
+
+# 59. Permisos
+
+Los permisos se solicitarán cuando sean necesarios.
+
+No:
+
+```text
+Instalar
+ ↓
+pedir 15 permisos
+```
+
+Sí:
+
+```text
+Buscar personas cercanas
+ ↓
+explicar
+ ↓
+pedir permiso
+```
+
+Esto será especialmente importante en iOS y Android debido a las diferencias entre APIs y políticas de ejecución.
+
+---
+
+# 60. Pruebas
+
+El proyecto deberá tener pruebas por capas.
+
+### Unitarias
+
+- criptografía;
+- serialización;
+- routing;
+- TTL;
+- DataPolicyEngine;
+- colas;
+- expiración.
+
+### Integración
+
+- peer ↔ peer;
+- relay;
+- multi-hop;
+- offline;
+- reconexión;
+- almacenamiento.
+
+### Plataforma
+
+- Android;
+- iOS.
+
+### Red
+
+- Wi-Fi;
+- móvil;
+- Wi-Fi sin Internet;
+- Bluetooth;
+- Wi-Fi Direct;
+- pérdida de conexión;
+- NAT.
+
+### Seguridad
+
+- replay;
+- modificación de mensajes;
+- identidad falsa;
+- relay malicioso;
+- spam;
+- downgrade;
+- APK manipulado.
+
+---
+
+# 61. Pruebas de laboratorio
+
+Antes de afirmar que existe una mesh funcional:
+
+```text
+A ↔ B
+```
+
+después:
+
+```text
+A ↔ Relay ↔ B
+```
+
+después:
+
+```text
+A ↔ R1 ↔ B
+```
+
+después:
+
+```text
+A ↔ R1 ↔ R2 ↔ B
+```
+
+y posteriormente:
+
+```text
+A ↔ R1 ↔ R2 ↔ R3 ↔ B
+```
+
+Cada nivel debe superar las pruebas antes de avanzar.
+
+---
+
+# 62. Fases de desarrollo
+
+## Fase 0 — Investigación
+
+Validar:
+
+- librerías criptográficas;
+- Bluetooth;
+- Wi-Fi Direct;
+- almacenamiento;
+- WebRTC;
+- P2P;
+- background execution;
+- compatibilidad Android/iOS.
+
+No escribir todavía toda la aplicación.
+
+---
+
+## Fase 1 — Núcleo local
+
+Construir:
+
+- identidad;
+- contactos;
+- cifrado;
+- almacenamiento;
+- conversaciones;
+- mensajes;
+- PIN;
+- privacidad.
+
+Sin mesh.
+
+---
+
+## Fase 2 — Transporte local
+
+Implementar:
+
+- transporte local;
+- descubrimiento;
+- Wi-Fi;
+- Bluetooth;
+- Wi-Fi Direct cuando sea viable.
+
+Primero:
+
+**A ↔ B**
+
+---
+
+## Fase 3 — Internet P2P
+
+Implementar:
+
+- conexiones directas;
+- establecimiento de sesiones;
+- routing;
+- reconexión.
+
+---
+
+## Fase 4 — Relay
+
+Implementar:
+
+**A → Relay → B**
+
+con:
+
+- TTL;
+- límites;
+- almacenamiento temporal;
+- cifrado extremo a extremo.
+
+---
+
+## Fase 5 — Multi-hop
+
+Implementar:
+
+**A → R1 → R2 → B**
+
+con protección contra:
+
+- loops;
+- flooding;
+- replay;
+- rutas obsoletas.
+
+---
+
+## Fase 6 — DataPolicyEngine
+
+Implementar:
+
+- presupuesto diario;
+- prioridad;
+- adaptación;
+- compresión;
+- reglas por conexión;
+- límites de llamadas.
+
+---
+
+## Fase 7 — Audio
+
+Primero:
+
+**mensajes de voz**
+
+después:
+
+**llamada 1:1**
+
+---
+
+## Fase 8 — Vídeo
+
+Primero:
+
+**vídeo enviado**
+
+después:
+
+**videollamada 1:1 adaptativa**
+
+Nunca comenzar por videollamadas.
+
+---
+
+## Fase 9 — Distribución
+
+Implementar:
+
+- firma;
+- actualización;
+- APK;
+- verificación;
+- posteriormente Play Store.
+
+---
+
+# 63. Qué NO debe hacer el equipo
+
+No implementar:
+
+- servidor central obligatorio;
+- login por teléfono;
+- publicidad;
+- tracking;
+- analytics invasivos;
+- base de datos central de mensajes;
+- almacenamiento central de archivos;
+- algoritmos criptográficos propios;
+- promesas de anonimato absoluto;
+- mesh ilimitada sin límites técnicos;
+- videollamadas antes de validar la red básica.
+
+---
+
+# 64. Arquitectura conceptual final
+
+La aplicación debe verse así:
+
+```text
+                    ┌─────────────────────┐
+                    │      Flutter UI     │
+                    └──────────┬──────────┘
+                               │
+                    ┌──────────▼──────────┐
+                    │ Application / Domain│
+                    └──────────┬──────────┘
+                               │
+          ┌────────────────────┼────────────────────┐
+          │                    │                    │
+     ┌────▼─────┐        ┌─────▼─────┐       ┌────▼─────┐
+     │ Identity │        │ Messaging │       │  Calls   │
+     └────┬─────┘        └─────┬─────┘       └────┬─────┘
+          │                    │                    │
+          └────────────────────┼────────────────────┘
+                               │
+                     ┌─────────▼─────────┐
+                     │ Security / Crypto │
+                     └─────────┬─────────┘
+                               │
+                     ┌─────────▼─────────┐
+                     │ Routing Engine    │
+                     └─────────┬─────────┘
+                               │
+                     ┌─────────▼─────────┐
+                     │ Data Policy Engine│
+                     └─────────┬─────────┘
+                               │
+              ┌────────────────┼─────────────────┐
+              │                │                 │
+        ┌─────▼─────┐    ┌─────▼─────┐    ┌─────▼─────┐
+        │ Bluetooth │    │ Wi-Fi P2P  │    │ Internet  │
+        └───────────┘    └────────────┘    └───────────┘
+              │                │                 │
+              └────────────────┼─────────────────┘
+                               │
+                       OTHER PEERS / RELAYS
+```
+
+# 65. Principio definitivo
+
+La aplicación no debe pensar:
+
+> "Estoy usando Bluetooth."
+
+Debe pensar:
+
+> "Tengo un mensaje cifrado que necesito entregar."
+
+Y posteriormente:
+
+> "¿Cuál es el camino más seguro, barato y disponible para entregarlo?"
+
+Ese cambio de mentalidad es la pieza central de toda la arquitectura.
+
+# 66. Objetivo de la primera versión funcional
+
+La primera versión NO será:
+
+"WhatsApp completo sin servidores".
+
+Será:
+
+> **Un mensajero privado, offline-first, cifrado, capaz de intercambiar mensajes entre dos dispositivos y posteriormente transportarlos mediante peers intermedios.**
+
+Una vez que eso sea estable, se agregan:
+
+**relay → multi-hop → audio → vídeo → red comunitaria.**
+
+Eso reduce drásticamente el riesgo técnico del proyecto.

@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Qbolá — Mensajería privada, cifrada y sin servidores centrales</title>
+  <meta name="description" content="Qbolá es un mensajero privado, offline-first y cifrado de extremo a extremo. Sin publicidad, sin rastreo y sin dependencia de servidores centrales. Descarga la app para Android." />
+  <meta name="theme-color" content="#0B0B12" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Qbolá — Mensajería privada P2P" />
+  <meta property="og:description" content="Mensajero privado, offline-first y cifrado de extremo a extremo. Descarga la app." />
+  <meta property="og:image" content="assets/branding/qbola-logo.png" />
+
+  <link rel="icon" type="image/png" href="assets/branding/qbola-logo.png" />
+  <link rel="apple-touch-icon" href="assets/branding/qbola-logo.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+
+  <script>
+    // Aplica el tema guardado antes de pintar para evitar parpadeo (FOUC).
+    (function () {
+      try {
+        var saved = localStorage.getItem('qbola-theme');
+        var theme = saved || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <!-- ===================== BARRA DE NAVEGACIÓN ===================== -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a class="nav__brand" href="#inicio" aria-label="Qbolá, inicio">
+        <img class="nav__logo" src="assets/branding/qbola-logo.png" alt="" width="36" height="36" />
+        <span class="nav__name">Qbolá</span>
+      </a>
+
+      <nav class="nav__links" aria-label="Navegación principal">
+        <a href="#caracteristicas">Características</a>
+        <a href="#seguridad">Seguridad</a>
+        <a href="#descargar">Descargar</a>
+      </nav>
+
+      <div class="nav__actions">
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Cambiar tema" title="Cambiar tema">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><g stroke-linecap="round"><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></g></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        </button>
+        <a class="btn btn--primary btn--sm" href="#descargar">Descargar</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ===================== HERO ===================== -->
+    <section class="hero" id="inicio">
+      <div class="hero__glow" aria-hidden="true"></div>
+      <div class="container hero__inner">
+        <div class="hero__copy">
+          <span class="pill">
+            <span class="pill__dot" aria-hidden="true"></span>
+            Cifrado de extremo a extremo · v1.0
+          </span>
+
+          <h1 class="hero__title">
+            Conversaciones privadas,<br />
+            <span class="text-gradient">sin dueño ni servidores</span>
+          </h1>
+
+          <p class="hero__lead">
+            Qbolá es un mensajero <strong>offline-first</strong> y descentralizado.
+            Tus mensajes viajan cifrados de extremo a extremo, se verifican por QR
+            y no dependen de ninguna plataforma central. Sin publicidad, sin rastreo,
+            sin cuentas obligatorias.
+          </p>
+
+          <div class="hero__cta">
+            <a class="btn btn--primary btn--lg" href="assets/downloads/qbola-android-1.0.0.apk" download data-apk-link>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Descargar para Android
+            </a>
+            <a class="btn btn--ghost btn--lg" href="#caracteristicas">Ver características</a>
+          </div>
+
+          <p class="hero__meta">
+            APK directo · v<span data-apk-version>1.0.0</span> ·
+            <span data-apk-size>~92 MB</span> · Android 7+ · Gratis y sin anuncios
+          </p>
+        </div>
+
+        <!-- Mockup de la app construido con los colores reales del proyecto -->
+        <div class="hero__device">
+          <div class="phone" role="img" aria-label="Vista previa de la pantalla de chats de Qbolá">
+            <div class="phone__notch" aria-hidden="true"></div>
+            <div class="phone__screen">
+              <div class="app">
+                <div class="app__bar">
+                  <div class="app__avatar">QR</div>
+                  <div class="app__bar-text">
+                    <span class="app__title">Qbolá</span>
+                    <span class="app__sub">en línea</span>
+                  </div>
+                  <div class="app__dot" aria-hidden="true"></div>
+                </div>
+
+                <div class="app__search">Buscar conversaciones…</div>
+
+                <div class="chat-row chat-row--active">
+                  <div class="chat-row__avatar">AN</div>
+                  <div class="chat-row__body">
+                    <div class="chat-row__top">
+                      <span class="chat-row__name">Ana</span>
+                      <span class="chat-row__time">10:24</span>
+                    </div>
+                    <div class="chat-row__bottom">
+                      <span class="chat-row__msg">Nos vemos en el punto de siempre</span>
+                      <span class="badge badge--verified" title="Identidad verificada">
+                        <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="chat-row">
+                  <div class="chat-row__avatar">MG</div>
+                  <div class="chat-row__body">
+                    <div class="chat-row__top">
+                      <span class="chat-row__name">Miguel</span>
+                      <span class="chat-row__time">09:02</span>
+                    </div>
+                    <div class="chat-row__bottom">
+                      <span class="chat-row__msg">🎙 Mensaje de voz · 0:18</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="chat-row">
+                  <div class="chat-row__avatar">GR</div>
+                  <div class="chat-row__body">
+                    <div class="chat-row__top">
+                      <span class="chat-row__name">Grupo Barrio</span>
+                      <span class="chat-row__time">Ayer</span>
+                    </div>
+                    <div class="chat-row__bottom">
+                      <span class="chat-row__msg">Lucía: comparte el QR de contacto</span>
+                      <span class="badge badge--pending" title="Verificación pendiente">!</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="bubbles" aria-hidden="true">
+                  <div class="bubble bubble--in">Mensajes que no salen de tus manos.</div>
+                  <div class="bubble bubble--out">Cifrado de extremo a extremo.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== FRANJA DE VALORES ===================== -->
+    <section class="strip">
+      <div class="container strip__inner">
+        <div class="strip__item"><strong>E2E</strong><span>Cifrado real, no "en tránsito"</span></div>
+        <div class="strip__item"><strong>0</strong><span>Servidores centrales</span></div>
+        <div class="strip__item"><strong>QR</strong><span>Identidad verificable</span></div>
+        <div class="strip__item"><strong>Offline</strong><span>Funciona sin conexión</span></div>
+      </div>
+    </section>
+
+    <!-- ===================== CARACTERÍSTICAS ===================== -->
+    <section class="section" id="caracteristicas">
+      <div class="container">
+        <header class="section__head">
+          <span class="eyebrow">Características</span>
+          <h2 class="section__title">Privacidad como infraestructura, no como eslogan</h2>
+          <p class="section__lead">
+            Qbolá traduce la criptografía en una experiencia clara. Tú solo ves
+            "esta persona está verificada"; el resto trabaja por debajo.
+          </p>
+        </header>
+
+        <div class="grid grid--3">
+          <article class="card">
+            <div class="card__icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke-linecap="round"/></svg>
+            </div>
+            <h3>Cifrado de extremo a extremo</h3>
+            <p>Los mensajes se cifran en tu dispositivo con libsodium. Nadie en el medio —ni nosotros— puede leerlos.</p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3l7 4v5c0 4.5-3 8-7 9-4-1-7-4.5-7-9V7z" stroke-linejoin="round"/><path d="M9.5 12l1.8 1.8 3.4-3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>Identidad verificable</h3>
+            <p>Cada contacto tiene una huella única. Verifícala con un QR y sabe si es de fiar: verificado, pendiente o modificado.</p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h14M12 5v14" stroke-linecap="round"/><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/></svg>
+            </div>
+            <h3>Red P2P y relays</h3>
+            <p>Dos dispositivos con Internet pueden conectarse entre sí. Otros peers pueden transportar tus mensajes sin centralizar nada.</p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" stroke-linecap="round"/><path d="M17.5 15.5h3v3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>Offline-first</h3>
+            <p>Escribes sin conexión y Qbolá reenvía cuando vuelve la red. Nada se pierde y nada espera a un servidor.</p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>Datos solo en tu equipo</h3>
+            <p>Conversaciones y claves viven en una base local cifrada. Sin nube obligatoria ni copias silenciosas.</p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M8 12.5l2.5 2.5L16 9.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>Sin publicidad ni rastreo</h3>
+            <p>Gratis y sin anuncios. No hay perfil publicitario, ni telemetría de terceros, ni venta de datos.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== SEGURIDAD / ESTADOS ===================== -->
+    <section class="section section--alt" id="seguridad">
+      <div class="container split">
+        <div class="split__copy">
+          <span class="eyebrow">Seguridad</span>
+          <h2 class="section__title">Confianza sin alarmismo</h2>
+          <p class="section__lead">
+            No verás claves, firmas ni conceptos técnicos como tarea principal.
+            Qbolá resume la identidad de cada contacto en un estado claro y te
+            da pasos concretos cuando algo cambia.
+          </p>
+
+          <ul class="state-list">
+            <li class="state state--verified">
+              <span class="state__badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="14" height="14"><path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <div><strong>Verificada</strong><p>La huella coincide con la que viste en el QR. Todo en orden.</p></div>
+            </li>
+            <li class="state state--pending">
+              <span class="state__badge" aria-hidden="true">!</span>
+              <div><strong>Verificación pendiente</strong><p>Aún no has confirmado la identidad. Escanea su QR cuando puedas.</p></div>
+            </li>
+            <li class="state state--changed">
+              <span class="state__badge" aria-hidden="true">!</span>
+              <div><strong>Identidad modificada</strong><p>La clave cambió respecto a la guardada. Revisa antes de seguir.</p></div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="split__visual">
+          <div class="fingerprint">
+            <span class="fingerprint__label">Huella de contacto</span>
+            <code class="fingerprint__code">A9:3F:21:C7:0D:5B:88:E2</code>
+            <span class="fingerprint__id">ID · 7F92…A81C</span>
+            <div class="fingerprint__qr" aria-hidden="true"></div>
+            <span class="fingerprint__hint">Compara el QR en persona para verificar</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== DESCARGAS ===================== -->
+    <section class="section" id="descargar">
+      <div class="container">
+        <header class="section__head">
+          <span class="eyebrow">Descargar</span>
+          <h2 class="section__title">Lleva Qbolá a tu dispositivo</h2>
+          <p class="section__lead">
+            Disponible para Android. iOS y Windows están en camino: déjanos tu
+            correo si prefieres que te avisemos.
+          </p>
+        </header>
+
+        <div class="grid grid--3 downloads">
+          <!-- Android -->
+          <article class="dl-card dl-card--available">
+            <div class="dl-card__top">
+              <div class="dl-card__icon">
+                <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 11a7 7 0 0 1 14 0z" fill="currentColor" stroke="none"/><path d="M5 11a7 7 0 0 1 14 0" /><path d="M4 15h16a6 6 0 0 1-5 4H9a6 6 0 0 1-5-4z" stroke-linejoin="round"/><path d="M7.5 6.5l-1.2-2M16.5 6.5l1.2-2" stroke-linecap="round"/></svg>
+              </div>
+              <span class="tag tag--ok">Disponible</span>
+            </div>
+            <h3>Android</h3>
+            <p class="dl-card__meta">APK · v<span data-apk-version>1.0.0</span> · <span data-apk-size>~92 MB</span> · Android 7.0+</p>
+            <a class="btn btn--primary btn--block" href="assets/downloads/qbola-android-1.0.0.apk" download data-apk-link>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Descargar APK
+            </a>
+            <p class="dl-card__note">Al instalar, habilita "Instalar apps de origen desconocido".</p>
+          </article>
+
+          <!-- iOS -->
+          <article class="dl-card dl-card--soon">
+            <div class="dl-card__top">
+              <div class="dl-card__icon">
+                <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15.5 12.5c0-2.2 1.8-3.2 1.9-3.3-1-1.5-2.6-1.7-3.2-1.7-1.4-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.8-.8-1.4 0-2.7.8-3.5 2.1-1.5 2.6-.4 6.4 1.1 8.5.7 1 1.6 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7s1.6.7 2.8.7 1.9-1 2.6-2c.8-1.2 1.2-2.3 1.2-2.4-.1 0-2.3-.9-2.3-3.6z" fill="currentColor" stroke="none"/><path d="M13.6 6.2c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.6.6-1.1 1.6-.9 2.6 1 .1 2-.5 2.6-1.2z" fill="currentColor" stroke="none"/></svg>
+              </div>
+              <span class="tag tag--soon">Próximamente</span>
+            </div>
+            <h3>iOS</h3>
+            <p class="dl-card__meta">iPhone y iPad · en desarrollo</p>
+            <button class="btn btn--ghost btn--block" type="button" disabled>Próximamente</button>
+          </article>
+
+          <!-- Windows -->
+          <article class="dl-card dl-card--soon">
+            <div class="dl-card__top">
+              <div class="dl-card__icon">
+                <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 5.5l7-1v7H4zM12 4.4l8-1.1v8.2h-8zM4 12.5h7v7l-7-1zM12 12.5h8v8.2l-8-1.1z" fill="currentColor" stroke="none"/></svg>
+              </div>
+              <span class="tag tag--soon">Próximamente</span>
+            </div>
+            <h3>Windows</h3>
+            <p class="dl-card__meta">Windows 10/11 · en desarrollo</p>
+            <button class="btn btn--ghost btn--block" type="button" disabled>Próximamente</button>
+          </article>
+        </div>
+
+        <!-- Aviso -->
+        <aside class="notify">
+          <div class="notify__copy">
+            <strong>¿Quieres que te avisemos?</strong>
+            <span>Déjanos tu correo y te escribimos cuando salga iOS o Windows.</span>
+          </div>
+          <form class="notify__form" id="notifyForm" novalidate>
+            <label class="sr-only" for="notifyEmail">Correo electrónico</label>
+            <input class="input" id="notifyEmail" type="email" name="email" placeholder="tu@correo.com" autocomplete="email" required />
+            <button class="btn btn--primary" type="submit">Avísame</button>
+          </form>
+          <p class="notify__msg" id="notifyMsg" role="status" aria-live="polite"></p>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== PIE ===================== -->
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <img src="assets/branding/qbola-logo.png" alt="" width="32" height="32" />
+        <span>Qbolá</span>
+      </div>
+      <p class="footer__tag">Mensajería privada, offline-first y descentralizada.</p>
+      <nav class="footer__links" aria-label="Enlaces del pie">
+        <a href="#caracteristicas">Características</a>
+        <a href="#seguridad">Seguridad</a>
+        <a href="#descargar">Descargar</a>
+      </nav>
+      <p class="footer__legal">© <span id="year">2026</span> Qbolá. Versión 1.0.</p>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

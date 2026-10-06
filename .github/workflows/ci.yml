@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  analyze-and-test:
+    name: Análisis + tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Instalar dependencias
+        run: flutter pub get
+
+      - name: Análisis estático
+        run: flutter analyze
+
+      - name: Descargar libsodium precompilado (Linux)
+        run: |
+          mkdir -p tool/libsodium/linux
+          curl -fsSL -o tool/libsodium/libsodium-linux.tar.xz \
+            "https://github.com/Skycoder42/libsodium_dart_bindings/releases/download/libsodium-binaries/v1.0.20%2B19056898356/libsodium-1.0.20-linux.tar.xz"
+          tar -xJf tool/libsodium/libsodium-linux.tar.xz -C tool/libsodium/linux
+          SO=$(find tool/libsodium/linux -name 'libsodium.so*' -type f | head -n1)
+          echo "QBOLA_LIBSODIUM_PATH=$PWD/$SO" >> "$GITHUB_ENV"
+          echo "libsodium: $PWD/$SO"
+
+      - name: Tests del núcleo (Dart puro, sin Flutter ni emulador)
+        run: |
+          dart test \
+            test/core \
+            test/domain \
+            test/architecture \
+            test/infra/loopback_transport_test.dart \
+            test/infra/storage/settings_store_test.dart \
+            test/infra/storage/data_usage_test.dart
+
+      - name: Tests de crypto y UI (Flutter, sin emulador)
+        run: flutter test test/infra/crypto test/ui
