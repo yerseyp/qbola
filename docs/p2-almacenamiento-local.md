@@ -176,9 +176,10 @@ reemplaza): `P2` sigue siendo el almacenamiento local ya cerrado en M1..M8.
 |---|---|---|
 | **P2.1 — Local Messaging PMVP** | Texto cifrado en `BlobStore` local + conversaciones/mensajes/outbox sobre `LocalStore` + UI de chat. Sin transporte. | implementada; verificada en Android (emulador API 37), dispositivo físico pendiente |
 | **P2.2 — Transporte mínimo** | Relay store-and-forward ciego (`RelayTransport` + relay gestionado), *outgoing seal*, *incoming open*, dedup. Diseño congelado en [`p2-2-transporte-relay.md`](./p2-2-transporte-relay.md) (T1..T12). | diseño congelado; implementación pendiente |
-| **P2.3 — Offline/outbox** | `OutboxDrainer`: envío único con reintentos (backoff exponencial) y expiración a 24 h; sin conexión no quema intentos. Diseño en [`p2-3-offline-outbox.md`](./p2-3-offline-outbox.md). | implementada; verificada por tests; prueba en dispositivo pendiente |
+| **P2.3 — Offline/outbox** | `OutboxDrainer`: envío único con reintentos (backoff exponencial) y expiración a 24 h; sin conexión no quema intentos y al reconectar reanuda de inmediato. Diseño en [`p2-3-offline-outbox.md`](./p2-3-offline-outbox.md). | implementada y verificada en dispositivo (offline → reenvío al reconectar) |
 | **P2.4 — Audio push-to-talk** | Mensajes de voz inline (AAC-LC/M4A) sobre `BlobStore` + `Envelope` + relay. Contrato en [`p2-4-audio.md`](./p2-4-audio.md). | implementada; verificada E2E (grabar/enviar/recibir/reproducir) entre teléfono y emulador |
 | **P2.5 — Notificaciones** | Avisos de mensajes nuevos. | pendiente |
+| **Fase 7.1 — Llamada de voz 1:1** | WebRTC P2P (audio) con señalización E2EE cifrada y firmada por Broadcast dedicado (`qbola-call-<conversationId>`). STUN-first; TURN **opcional** (no requisito). Arquitectura en [`p2-6-llamadas-voz.md`](./p2-6-llamadas-voz.md). | llamada 1:1 implementada; vídeo, segundo plano e historial pendientes |
 
 **Nota de nomenclatura:** "P2.1" designa la primera etapa de la mensajería y **no**
 debe confundirse con el `P2` de este documento (almacenamiento local). Se evita

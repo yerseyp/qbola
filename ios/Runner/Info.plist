@@ -6,12 +6,16 @@
 		<true/>
 		<key>NSCameraUsageDescription</key>
 		<string>Qbola usa la cámara para leer el código QR de identidad de un contacto.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>Qbola accede a tus fotos y vídeos para enviarlos como adjuntos.</string>
 		<key>NSPhotoLibraryAddUsageDescription</key>
 		<string>Qbola guarda tu código QR en la galería cuando tocas Guardar.</string>
 		<key>NSFaceIDUsageDescription</key>
 		<string>Qbola usa Face ID para desbloquear tu identidad sin teclear el PIN.</string>
 		<key>NSMicrophoneUsageDescription</key>
 		<string>Qbola usa el micrófono para grabar mensajes de voz.</string>
+		<key>NSLocalNetworkUsageDescription</key>
+		<string>Qbola usa la red local para descubrir y conectar con otros dispositivos Qbola cercanos cuando no hay Internet. Los mensajes siguen cifrados de extremo a extremo.</string>
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>

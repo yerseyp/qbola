@@ -45,6 +45,15 @@ final class MethodChannelPlatformBridge implements PlatformBridge {
     await _invoke<void>('deleteKey', <String, Object>{'handle': handle});
   }
 
+  @override
+  Future<bool> hasAllFilesAccess() async =>
+      await _invoke<bool>('hasAllFilesAccess') ?? false;
+
+  @override
+  Future<void> requestAllFilesAccess() async {
+    await _invoke<void>('requestAllFilesAccess');
+  }
+
   Future<T?> _invoke<T>(String method, [Map<String, Object>? args]) async {
     try {
       return await _channel.invokeMethod<T>(method, args);

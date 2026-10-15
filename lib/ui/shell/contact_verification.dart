@@ -12,3 +12,13 @@ IdentityVerificationState identityStateOf(Contact contact) =>
       ContactStatus.changed => IdentityVerificationState.changed,
       _ => IdentityVerificationState.pending,
     };
+
+/// Estado de identidad que se muestra en **listas** (contactos, selects…).
+///
+/// Solo se avisa cuando las claves del contacto **cambiaron** (aviso de
+/// seguridad). Los estados «verificado» y «pendiente» ya no se rotulan: el
+/// usuario no necesita esa etiqueta para conversar.
+IdentityVerificationState? listIdentityStateOf(Contact contact) {
+  final IdentityVerificationState state = identityStateOf(contact);
+  return state == IdentityVerificationState.changed ? state : null;
+}

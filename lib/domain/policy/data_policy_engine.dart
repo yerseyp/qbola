@@ -15,5 +15,13 @@ abstract class DataPolicyEngine {
     required DataPolicy policy,
     required BatteryLevel battery,
     bool isRelayTraffic = false,
+
+    /// Batería en porcentaje (0..100), si se conoce. Permite aplicar el umbral
+    /// [DataPolicy.relayMinBatteryPercent].
+    int? batteryPercent,
+
+    /// Hora local (0..23), si se conoce. Permite aplicar la ventana horaria del
+    /// relay ([DataPolicy.relayStartHour]/[DataPolicy.relayEndHour]).
+    int? hourOfDay,
   });
 }

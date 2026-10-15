@@ -22,6 +22,7 @@ class AudioMessageBubble extends StatefulWidget {
     required this.loadBytes,
     this.timestamp,
     this.receipt,
+    this.quote,
   });
 
   /// Dirección de la burbuja (entrante/saliente).
@@ -35,6 +36,9 @@ class AudioMessageBubble extends StatefulWidget {
 
   /// Indicador de estado (p. ej. ✓); solo para salientes.
   final Widget? receipt;
+
+  /// Cita (responder) mostrada sobre el contenido, o `null`.
+  final Widget? quote;
 
   @override
   State<AudioMessageBubble> createState() => _AudioMessageBubbleState();
@@ -174,6 +178,7 @@ class _AudioMessageBubbleState extends State<AudioMessageBubble> {
       direction: widget.direction,
       timestamp: widget.timestamp,
       receipt: widget.receipt,
+      quote: widget.quote,
       // Toda la burbuja alterna play/pausa (más fácil de pulsar que solo el
       // botón). La etiqueta de accesibilidad describe la acción.
       content: Semantics(
@@ -194,7 +199,7 @@ class _AudioMessageBubbleState extends State<AudioMessageBubble> {
               ),
               const SizedBox(width: QbolaSpacing.sm),
               SizedBox(
-                width: 132,
+                width: 120,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -208,7 +213,7 @@ class _AudioMessageBubbleState extends State<AudioMessageBubble> {
                         valueColor: AlwaysStoppedAnimation<Color>(foreground),
                       ),
                     ),
-                    const SizedBox(height: QbolaSpacing.xs),
+                    const SizedBox(height: QbolaSpacing.hair),
                     Text(
                       label,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -241,8 +246,8 @@ class _PlayIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 40,
-      height: 40,
+      width: 36,
+      height: 36,
       decoration: BoxDecoration(
         color: foreground.withValues(alpha: 0.16),
         shape: BoxShape.circle,
@@ -250,7 +255,7 @@ class _PlayIndicator extends StatelessWidget {
       alignment: Alignment.center,
       child: preparing
           ? Padding(
-              padding: const EdgeInsets.all(QbolaSpacing.md),
+              padding: const EdgeInsets.all(QbolaSpacing.sm),
               child: CircularProgressIndicator(
                 strokeWidth: 2,
                 valueColor: AlwaysStoppedAnimation<Color>(foreground),
@@ -259,7 +264,7 @@ class _PlayIndicator extends StatelessWidget {
           : Icon(
               playing ? Icons.pause : Icons.play_arrow,
               color: foreground,
-              size: 24,
+              size: 22,
             ),
     );
   }

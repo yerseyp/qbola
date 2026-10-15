@@ -1,0 +1,981 @@
+# QBola — Diseño futuro de conectividad Offline / P2P / Mesh / Relay híbrido
+
+## Contexto
+
+QBola es una aplicación Flutter de mensajería P2P con cifrado E2E, actualmente basada principalmente en Supabase/Internet para el transporte de envelopes.
+
+La arquitectura actual ya dispone de:
+
+- Identidades criptográficas.
+- Envelopes cifrados E2E.
+- Outbox persistente con reintentos.
+- ACK.
+- Relay de envelopes mediante Supabase.
+- Push mediante FCM.
+- Contactos/autorización.
+- Attachments cifrados.
+- Caché local cifrada.
+- Señalización de llamadas mediante Broadcast.
+- `kind='msg'` y `kind='call'` en envelopes.
+- TTL para envelopes.
+- Protección contra replay/deduplicación en diferentes componentes.
+- Arquitectura pensada para ahorrar datos móviles, especialmente en Cuba.
+
+El objetivo futuro es ampliar QBola para que NO dependa exclusivamente de Internet.
+
+---
+
+# 1. Visión futura
+
+QBola debe poder transportar mensajes mediante diferentes caminos:
+
+```text
+                         ┌───────────────┐
+                         │    INTERNET   │
+                         └───────┬───────┘
+                                 │
+                                 ▼
+Usuario A ── P2P ──> Usuario B ── Internet ──> Servidor ──> Usuario C
+```
+
+Pero también:
+
+```text
+Usuario A ── P2P ──> Usuario B
+       SIN INTERNET
+```
+
+Y eventualmente:
+
+```text
+A ──> B ──> C ──> D
+              │
+              └── Internet
+```
+
+donde los dispositivos B/C funcionan como nodos intermedios.
+
+La idea NO es convertir QBola inicialmente en una mesh ilimitada.
+
+Primero debe existir:
+
+1. comunicación cercana sin Internet;
+2. relay autorizado entre dos usuarios;
+3. transporte de envelopes existentes;
+4. relay hacia Internet;
+5. posteriormente multi-hop/mesh;
+6. posteriormente redes locales de mayor alcance si la infraestructura disponible lo permite.
+
+---
+
+# 2. Caso de uso principal en Cuba
+
+Ejemplo:
+
+```text
+Hermano
+QBola
+SIN Internet
+      │
+      │ Wi-Fi/Bluetooth
+      ▼
+Mi teléfono
+QBola
+CON Internet
+      │
+      │ Internet
+      ▼
+QBola relay
+      │
+      ▼
+Contacto en el exterior
+```
+
+El hermano escribe normalmente.
+
+QBola detecta:
+
+```text
+Internet = NO
+Peer autorizado cercano = SÍ
+```
+
+Entonces entrega el envelope al teléfono cercano.
+
+El teléfono con Internet NO necesita conocer el contenido del mensaje.
+
+Simplemente retransmite el envelope cifrado.
+
+Por tanto:
+
+```text
+E2E encryption
+        +
+P2P transport
+        +
+Internet relay
+```
+
+deben permanecer separados.
+
+---
+
+# 3. Regla fundamental
+
+NO crear un segundo sistema de mensajes.
+
+El envelope actual debe continuar siendo la unidad de transporte.
+
+La futura arquitectura debe abstraer el transporte:
+
+```text
+QBolaEnvelope
+       │
+       ▼
+Transport Layer
+       │
+       ├── InternetTransport
+       │
+       ├── NearbyTransport
+       │
+       └── FutureMeshTransport
+```
+
+El mismo envelope debe poder viajar:
+
+```text
+Internet
+```
+
+o:
+
+```text
+Bluetooth
+```
+
+o:
+
+```text
+Wi-Fi P2P
+```
+
+o:
+
+```text
+A → B → C → Internet
+```
+
+sin modificar el contenido E2E.
+
+---
+
+# 4. Internet NO debe ser obligatorio para mensajería local
+
+Dos usuarios QBola cercanos deben poder:
+
+- descubrirse;
+- autenticarse;
+- autorizarse;
+- intercambiar mensajes;
+- intercambiar ACK;
+- sincronizar envelopes pendientes;
+
+sin Internet.
+
+La información debe permanecer almacenada localmente hasta que pueda ser entregada.
+
+---
+
+# 5. Wi-Fi y Bluetooth
+
+Investigar y seleccionar la mejor combinación para Android e iOS.
+
+Preferencia conceptual:
+
+### Wi-Fi
+
+Principal transporte para:
+
+- mensajes;
+- fotos;
+- archivos;
+- audio;
+- futuras llamadas;
+- sincronización de envelopes.
+
+### Bluetooth
+
+Puede utilizarse para:
+
+- descubrimiento;
+- handshake;
+- control;
+- pequeños mensajes;
+- fallback cuando Wi-Fi P2P/Aware no esté disponible.
+
+NO asumir que una tecnología funcionará igual en Android e iOS.
+
+Diseñar una abstracción multiplataforma:
+
+```text
+NearbyTransport
+```
+
+y posteriormente implementar adaptadores específicos:
+
+```text
+AndroidNearbyTransport
+iOSNearbyTransport
+```
+
+Investigar:
+
+- Wi-Fi Direct;
+- Wi-Fi Aware;
+- Bluetooth LE;
+- Network Framework;
+- restricciones de background;
+- permisos;
+- consumo energético;
+- compatibilidad de dispositivos;
+- comportamiento con pantalla bloqueada;
+- limitaciones de Android/iOS.
+
+No elegir una tecnología únicamente porque sea sencilla de implementar en Android.
+
+---
+
+# 6. Pairing y autorización
+
+NO permitir que cualquier teléfono cercano utilice automáticamente otro teléfono como relay.
+
+Debe existir autorización.
+
+Ejemplo:
+
+```text
+A detecta B
+
+B:
+"Yersey quiere conectarse"
+
+[ Rechazar ]
+[ Autorizar ]
+```
+
+Después almacenar una relación segura:
+
+```text
+peerId
+identityPublicKey
+permissions
+createdAt
+lastSeen
+relayAllowed
+```
+
+La identidad criptográfica debe utilizarse para autenticar al peer.
+
+No confiar únicamente en:
+
+- nombre;
+- número de teléfono;
+- Bluetooth name;
+- IP;
+- MAC address;
+- nombre del dispositivo.
+
+---
+
+# 7. Ajustes → Relay cercano
+
+Diseñar una sección:
+
+## Relay cercano
+
+> Permitir que otros usuarios QBola utilicen este dispositivo para transportar mensajes cuando no tengan Internet.
+
+Opciones:
+
+```text
+[ Activado / Desactivado ]
+```
+
+### Quién puede utilizar mi relay
+
+```text
+○ Nadie
+
+○ Solo contactos autorizados
+
+○ Solo dispositivos aprobados manualmente
+
+○ Mis propios dispositivos
+```
+
+No implementar acceso abierto por defecto.
+
+---
+
+# 8. Límites del relay
+
+El usuario que presta Internet debe tener control.
+
+Ejemplo:
+
+```text
+Datos máximos diarios
+[ 50 MB ]
+
+Mensajes       ✓
+Fotos pequeñas ✓
+Audio          ✓
+Fotos grandes  ✗
+Vídeo          ✗
+Archivos       ✗
+```
+
+También considerar:
+
+```text
+Solo Wi-Fi local
+Solo mientras esté cargando
+Solo mientras la batería > X%
+Solo durante determinado horario
+```
+
+Todo esto debe ser configurable y opcional.
+
+---
+
+# 9. Nunca convertir QBola en un proxy general de Internet
+
+El relay NO debe permitir:
+
+```text
+Usuario B → teléfono A → navegación general por Internet
+```
+
+Debe permitir únicamente:
+
+```text
+QBola envelope
+       ↓
+relay QBola
+       ↓
+QBola destination
+```
+
+El relay solamente transporta tráfico autorizado del protocolo QBola.
+
+---
+
+# 10. Ahorro de datos
+
+Este requisito es prioritario.
+
+QBola debe preferir siempre el camino que minimice consumo de datos.
+
+Ejemplo:
+
+```text
+A tiene Internet
+B no tiene Internet
+A está cerca de B
+```
+
+B → A mediante P2P.
+
+No debe utilizar Internet móvil de B porque no existe.
+
+Si A tiene Internet móvil limitado, el relay debe aplicar las políticas configuradas.
+
+Además:
+
+- no hacer prefetch;
+- no duplicar downloads;
+- reutilizar caché;
+- respetar TTL;
+- deduplicar envelopes;
+- evitar retransmisiones innecesarias;
+- comprimir cuando sea apropiado;
+- priorizar texto sobre multimedia;
+- permitir límites de tamaño.
+
+---
+
+# 11. Offline local messaging
+
+QBola debe poder funcionar como mensajero local aunque ningún teléfono tenga Internet.
+
+Ejemplo:
+
+```text
+A ── Wi-Fi/Bluetooth ── B
+```
+
+Mensaje:
+
+```text
+A → B
+```
+
+El mensaje queda almacenado localmente.
+
+No requiere Supabase.
+
+No requiere FCM.
+
+No requiere Internet.
+
+---
+
+# 12. Multi-hop
+
+Después de resolver el P2P directo, investigar:
+
+```text
+A → B → C → D
+```
+
+Cada nodo puede almacenar temporalmente el envelope y retransmitirlo.
+
+Esto sería una arquitectura:
+
+**store-and-forward / delay-tolerant networking.**
+
+Ejemplo:
+
+```text
+A
+│
+│ Wi-Fi
+▼
+B
+│
+│ Bluetooth
+▼
+C
+│
+│ Wi-Fi
+▼
+D
+```
+
+El mensaje debe viajar sin que B o C puedan descifrarlo.
+
+---
+
+# 13. Deduplicación
+
+Multi-hop requiere deduplicación estricta.
+
+Cada envelope debe tener un identificador único.
+
+Un nodo debe poder decir:
+
+```text
+¿Ya vi este envelope?
+```
+
+Si:
+
+```text
+sí → descartar/reconocer
+no → almacenar/retransmitir
+```
+
+Nunca crear copias infinitas.
+
+---
+
+# 14. TTL de los envelopes
+
+Todos los envelopes destinados a viajar por mesh deben tener TTL.
+
+Ejemplo conceptual:
+
+```text
+createdAt
+expiresAt
+hopCount
+maxHops
+```
+
+No aceptar retransmisiones indefinidas.
+
+Para llamadas:
+
+```text
+kind='call'
+TTL ≈ 45 segundos
+```
+
+Para mensajes normales:
+
+TTL más largo según la política actual.
+
+El nodo debe rechazar envelopes expirados.
+
+---
+
+# 15. Relay híbrido Internet
+
+Un nodo puede convertirse en gateway:
+
+```text
+A ── P2P ──> B
+             │
+             │ Internet
+             ▼
+          Supabase
+```
+
+B no debe modificar el contenido E2E.
+
+Solamente:
+
+1. autenticar el peer;
+2. validar envelope;
+3. aplicar políticas;
+4. evitar duplicados;
+5. reenviar;
+6. generar ACK cuando corresponda.
+
+---
+
+# 16. El relay no debe descifrar
+
+Arquitectura:
+
+```text
+Sender
+  │
+  │ E2E encrypted
+  ▼
+Peer relay
+  │
+  │ E2E encrypted
+  ▼
+Internet relay
+  │
+  │ E2E encrypted
+  ▼
+Recipient
+```
+
+Los nodos intermedios NO deben conocer:
+
+- contenido;
+- SDP;
+- ICE;
+- alias;
+- texto;
+- archivos;
+- claves privadas.
+
+---
+
+# 17. Mensajes existentes
+
+Los mensajes actuales deben continuar funcionando exactamente igual.
+
+No romper:
+
+- texto;
+- audio;
+- fotos;
+- archivos;
+- APK;
+- documentos;
+- attachments;
+- ACK;
+- outbox;
+- caché;
+- push.
+
+El transporte debe ser intercambiable.
+
+---
+
+# 18. Llamadas
+
+No intentar implementar llamadas mesh en la primera versión.
+
+Primero resolver:
+
+1. mensajes;
+2. ACK;
+3. outbox;
+4. fotos;
+5. archivos;
+6. relay Internet;
+7. multi-hop.
+
+Después estudiar:
+
+```text
+Call signaling
+       +
+Nearby transport
+       +
+WebRTC
+```
+
+para determinar si las llamadas pueden atravesar peers intermedios.
+
+---
+
+# 19. Red local
+
+QBola debería poder crear una red local entre dispositivos cercanos.
+
+Ejemplo:
+
+```text
+┌─────────┐
+│ Usuario │
+└────┬────┘
+     │
+ ┌───┴────┐
+ │        │
+ ▼        ▼
+A         B
+│
+▼
+C
+```
+
+Todos pueden comunicarse aunque no exista Internet.
+
+La red puede crecer dinámicamente cuando aparecen nuevos nodos.
+
+Pero no asumir que una red mesh móvil puede cubrir automáticamente una provincia.
+
+El alcance real dependerá de:
+
+- densidad de usuarios;
+- distancia;
+- obstáculos;
+- radio disponible;
+- tecnología;
+- permisos;
+- batería;
+- dispositivos activos;
+- permanencia de los nodos;
+- capacidad de retransmisión.
+
+---
+
+# 20. Expansión provincial
+
+Investigar si QBola podría eventualmente crear una red de mayor alcance utilizando:
+
+```text
+teléfonos
++
+Wi-Fi/Bluetooth
++
+nodos permanentes
++
+routers
++
+eventualmente hardware externo
+```
+
+Una red provincial no debería depender exclusivamente de teléfonos.
+
+Investigar posteriormente opciones como:
+
+- Wi-Fi mesh;
+- nodos fijos;
+- Wi-Fi HaLow;
+- LoRa/Meshtastic como transporte auxiliar;
+- gateways comunitarios;
+- dispositivos dedicados.
+
+El teléfono podría ser solamente uno de los nodos.
+
+---
+
+# 21. Arquitectura propuesta
+
+Investigar una arquitectura:
+
+```text
+                  QBola Application
+                         │
+                         ▼
+                 Message / Envelope
+                         │
+                         ▼
+                  Transport Manager
+                         │
+        ┌────────────────┼────────────────┐
+        │                │                │
+        ▼                ▼                ▼
+   Internet          Nearby P2P       Mesh Relay
+   Transport         Transport        Transport
+        │                │                │
+        ▼                ▼                ▼
+    Supabase        Wi-Fi/BLE        Peer nodes
+```
+
+El código de negocio NO debe conocer detalles de:
+
+- Bluetooth;
+- Wi-Fi Direct;
+- Wi-Fi Aware;
+- sockets;
+- Supabase;
+- FCM.
+
+Debe trabajar con una interfaz de transporte.
+
+---
+
+# 22. Interfaz conceptual
+
+Investigar una API semejante a:
+
+```text
+abstract class QBolaTransport {
+  Future<void> send(QBolaEnvelope envelope);
+
+  Stream<QBolaEnvelope> get incoming;
+
+  Future<bool> isAvailable();
+
+  Future<void> start();
+
+  Future<void> stop();
+}
+```
+
+Pero NO implementar esta interfaz literalmente sin estudiar primero la arquitectura actual.
+
+Primero revisar:
+
+- outbox;
+- envelope;
+- ACK;
+- crypto;
+- identity;
+- contacts;
+- push;
+- call signaling;
+- almacenamiento local.
+
+Reutilizar lo existente siempre que sea posible.
+
+---
+
+# 23. Prioridad de implementación futura
+
+Proponer fases:
+
+### C9.1 — Transport abstraction
+
+Separar el concepto de transporte de Internet.
+
+### C9.2 — Nearby discovery
+
+Detectar otros dispositivos QBola cercanos.
+
+### C9.3 — Secure pairing
+
+Autenticación y autorización.
+
+### C9.4 — Local messaging
+
+Enviar envelopes sin Internet.
+
+### C9.5 — Nearby outbox
+
+Reintentos y store-and-forward.
+
+### C9.6 — Internet gateway
+
+Un teléfono autorizado puede transportar envelopes hacia Internet.
+
+### C9.7 — Relay permissions
+
+Controles de usuario.
+
+### C9.8 — Data limits
+
+Límites de consumo.
+
+### C9.9 — Multi-hop
+
+A → B → C.
+
+### C9.10 — Mesh reliability
+
+TTL, hop count, deduplicación, routing.
+
+### C9.11 — Attachments
+
+Fotos/archivos optimizados.
+
+### C9.12 — Calls
+
+Estudiar señalización y WebRTC.
+
+### C9.13 — iOS
+
+Adaptación de transporte.
+
+### C9.14 — External infrastructure
+
+Estudiar nodos Wi-Fi/LoRa/otros para ampliar cobertura.
+
+---
+
+# 24. Investigación obligatoria antes de implementar
+
+NO comenzar programando.
+
+Primero estudiar el proyecto QBola actual y producir:
+
+1. arquitectura actual;
+2. puntos de integración;
+3. qué código puede reutilizarse;
+4. qué código debe abstraerse;
+5. riesgos;
+6. limitaciones Android;
+7. limitaciones iOS;
+8. permisos;
+9. background execution;
+10. consumo de batería;
+11. seguridad;
+12. privacidad;
+13. routing;
+14. deduplicación;
+15. almacenamiento;
+16. TTL;
+17. ataques posibles;
+18. impacto sobre la arquitectura E2E.
+
+Investigar también proyectos existentes para aprender de sus soluciones, especialmente:
+
+- Briar;
+- Bridgefy;
+- Knit;
+- Meshtastic.
+
+No copiar código ni arquitectura sin verificar licencias y compatibilidad.
+
+---
+
+# 25. Requisitos de seguridad
+
+Considerar como mínimo:
+
+- autenticación de peers;
+- autorización explícita;
+- E2E;
+- replay protection;
+- deduplicación;
+- TTL;
+- límites de hop;
+- rate limiting;
+- límites de almacenamiento;
+- límites de datos;
+- revocación de peers;
+- protección contra spam;
+- protección contra flooding;
+- protección contra envelopes malformados;
+- aislamiento entre identidad y transporte;
+- no revelar contenido al relay;
+- minimizar metadatos.
+
+---
+
+# 26. Principio de diseño más importante
+
+QBola debe ser capaz de cambiar de transporte sin cambiar el mensaje.
+
+Conceptualmente:
+
+```text
+                 SAME ENVELOPE
+                       │
+       ┌───────────────┼────────────────┐
+       │               │                │
+       ▼               ▼                ▼
+   Internet         Nearby             Mesh
+       │               │                │
+       ▼               ▼                ▼
+   Supabase         Peer B          Peer B → C
+```
+
+La aplicación debe decidir dinámicamente cuál es el mejor camino disponible.
+
+---
+
+# 27. Objetivo final
+
+El objetivo no es simplemente:
+
+"QBola funciona sin Internet."
+
+El objetivo es:
+
+> **QBola debe poder entregar mensajes utilizando cualquier conectividad disponible y autorizada, manteniendo el cifrado E2E y minimizando el consumo de datos.**
+
+Ejemplos:
+
+```text
+Internet disponible
+A ────────────────> B
+```
+
+```text
+Sin Internet
+A ── Wi-Fi ──> B
+```
+
+```text
+Sin Internet, varios saltos
+A ──> B ──> C ──> D
+```
+
+```text
+Internet solamente en un nodo
+A ──> B ──> C ── Internet ──> servidor
+```
+
+```text
+Internet + mesh
+A ──> B ──> C
+          │
+          └── Internet
+```
+
+Todo debe continuar usando envelopes E2E.
+
+---
+
+# 28. Importante
+
+Este documento es una **especificación futura de investigación y arquitectura**, no una autorización para implementar inmediatamente.
+
+Antes de tocar código:
+
+1. analizar el repositorio actual;
+2. mapear la arquitectura existente;
+3. detectar puntos de integración;
+4. comparar con Briar/Bridgefy/Knit/Meshtastic;
+5. determinar qué es viable realmente en Flutter + Android + iOS;
+6. identificar restricciones del sistema operativo;
+7. diseñar el protocolo QBola;
+8. crear una matriz de decisiones;
+9. dividir la implementación en fases pequeñas;
+10. mantener todos los tests existentes verdes.
+
+No romper ninguna funcionalidad actual.
+
+La prioridad continúa siendo:
+
+**seguridad + confiabilidad + ahorro de datos + funcionamiento offline + bajo consumo de batería + compatibilidad multiplataforma.**

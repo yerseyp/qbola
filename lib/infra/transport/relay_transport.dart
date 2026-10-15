@@ -11,6 +11,7 @@ import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/envelope_constants.dart'
     show kMaxEnvelopeBytes;
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/received_envelope.dart';
 import 'package:qbola/domain/models/transport.dart';
 import 'package:qbola/domain/models/value_types.dart';
 
@@ -54,10 +55,18 @@ final class RelayTransport implements Transport {
     supportsBackground: false,
     isReliable: true,
     supportsDiscovery: false,
+    addressesByRecipientHint: true,
   );
 
   @override
-  Stream<Envelope> get incoming => _client.incoming;
+  Stream<ReceivedEnvelope> get incoming => _client.incoming.map(
+    (Envelope envelope) => ReceivedEnvelope(
+      envelope: envelope,
+      // El relay es ciego y no autentica identidad: el origen es el transporte,
+      // y **no** hay identidad autenticada a nivel de transporte (C9.18).
+      origin: TransportKind.relay,
+    ),
+  );
 
   @override
   Stream<TransportLink> get links => _client.peers.map(

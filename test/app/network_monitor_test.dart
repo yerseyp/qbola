@@ -50,4 +50,61 @@ void main() {
     expect(monitor.quality, ConnectionQuality.offline);
     expect(monitor.quality.label, 'Sin conexión');
   });
+
+  test('atribuye el tráfico por tipo de operación y calcula velocidad', () {
+    final NetworkMonitor monitor = NetworkMonitor();
+    addTearDown(monitor.dispose);
+
+    monitor.recordTransfer(
+      kind: TransferKind.attachment,
+      outgoing: true,
+      bytes: 200000,
+      elapsed: const Duration(seconds: 2),
+    );
+    monitor.recordTransfer(
+      kind: TransferKind.call,
+      outgoing: false,
+      bytes: 50000,
+    );
+    monitor.recordTraffic(120, outgoing: true); // mensaje/overhead
+
+    expect(monitor.bytesOut(TransferKind.attachment), 200000);
+    expect(monitor.bytesIn(TransferKind.attachment), 0);
+    expect(monitor.bytesOut(TransferKind.message), 120);
+    expect(monitor.bytesIn(TransferKind.call), 50000);
+    expect(monitor.sentBytes, 200120);
+
+    final TransferSample attachment = monitor.samples.first;
+    expect(attachment.kind, TransferKind.attachment);
+    expect(attachment.millis, 2000);
+    // 200000 bytes × 8 / 2000 ms = 800 kbps.
+    expect(attachment.kbps, closeTo(800, 0.001));
+  });
+
+  test('resetSession limpia contadores y registro', () {
+    final NetworkMonitor monitor = NetworkMonitor();
+    addTearDown(monitor.dispose);
+
+    monitor.recordTransfer(kind: TransferKind.call, outgoing: true, bytes: 100);
+    monitor.resetSession();
+
+    expect(monitor.totalBytes, 0);
+    expect(monitor.bytesOut(TransferKind.call), 0);
+    expect(monitor.samples, isEmpty);
+  });
+
+  test('el registro de transferencias está acotado en memoria', () {
+    final NetworkMonitor monitor = NetworkMonitor();
+    addTearDown(monitor.dispose);
+
+    for (int i = 0; i < 400; i++) {
+      monitor.recordTransfer(
+        kind: TransferKind.message,
+        outgoing: true,
+        bytes: 1,
+      );
+    }
+
+    expect(monitor.samples.length, 300);
+  });
 }

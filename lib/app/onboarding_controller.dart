@@ -1,15 +1,30 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:qbola/app/app_services.dart';
 import 'package:qbola/app/biometric_unlock.dart';
+import 'package:qbola/app/call_log_controller.dart';
+import 'package:qbola/app/profile_photo_controller.dart';
+import 'package:qbola/app/username_controller.dart';
 import 'package:qbola/core/errors/domain_errors.dart';
+import 'package:qbola/core/logging/startup_trace.dart';
+import 'package:qbola/domain/contact/contact_card_codec.dart';
 import 'package:qbola/domain/contact/contact_registrar.dart';
+import 'package:qbola/domain/contact/contact_request_policy.dart';
+import 'package:qbola/domain/identity/identity_fingerprint.dart';
 import 'package:qbola/domain/identity/identity_material.dart';
+import 'package:qbola/domain/identity/public_identity_id.dart';
 import 'package:qbola/domain/models/contact.dart';
 import 'package:qbola/domain/models/enums.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/identity.dart';
 import 'package:qbola/domain/models/pin.dart';
+import 'package:qbola/domain/models/username.dart';
 import 'package:qbola/domain/models/value_types.dart';
+import 'package:qbola/domain/username/username_policy.dart';
+import 'package:qbola/infra/storage/call_log_store.dart';
+import 'package:qbola/infra/storage/contact_request_store.dart';
+import 'package:qbola/infra/storage/profile_photo_store.dart';
 
 /// Etapa del onboarding.
 enum OnboardingStage {
@@ -63,9 +78,46 @@ final class OnboardingController extends ChangeNotifier {
   OnboardingController(AppServices services, {BiometricUnlock? biometrics})
     : _services = services,
       _biometrics =
-          biometrics ?? BiometricUnlock(keyStore: services.biometricKeyStore);
+          biometrics ?? BiometricUnlock(keyStore: services.biometricKeyStore) {
+    // El `@username` se construye aquí (y no en la UI) para que exista una
+    // única instancia durante toda la sesión. La identidad se aporta por
+    // callbacks: el controlador no custodia material secreto.
+    username = UsernameController(
+      service: _services.usernameService,
+      cache: _services.usernameCache,
+      card: () => _card!,
+      signingSecretKey: () => _material!.signingSecretKey,
+      crypto: _services.crypto,
+    );
+    // Foto de perfil (FASE B): se lee del disco al arrancar; el envío lo
+    // orquesta la UI con el envío de archivos (§23).
+    profilePhoto = ProfilePhotoController(
+      store: ProfilePhotoStore(_services.directory),
+    );
+    unawaited(profilePhoto.load());
+    // Registro de llamadas (bitácora local): lo alimenta el CallController al
+    // terminar cada llamada; lo leen la pestaña Llamadas y el chat.
+    callLog = CallLogController(store: CallLogStore(_services.directory));
+    unawaited(callLog.load());
+    // Anti-spam de solicitudes de contacto (FASE 7).
+    _contactRequests = ContactRequestStore(_services.directory);
+  }
 
   final AppServices _services;
+
+  /// Registro local de solicitudes de contacto enviadas (anti-spam, FASE 7).
+  late final ContactRequestStore _contactRequests;
+
+  /// Descubrimiento por `@username` (mi nombre + resolución de los ajenos).
+  /// Ver `docs/username-discovery.md` §20.
+  late final UsernameController username;
+
+  /// Foto de perfil propia y de los contactos (FASE B, §23).
+  late final ProfilePhotoController profilePhoto;
+
+  /// Registro local de llamadas terminadas. Ver `docs/call-log.md`.
+  late final CallLogController callLog;
+
   final BiometricUnlock _biometrics;
 
   OnboardingStage _stage = OnboardingStage.checking;
@@ -92,6 +144,12 @@ final class OnboardingController extends ChangeNotifier {
   String? get contactsWarning => _contactsWarning;
 
   Identity? get identity => _material?.identity;
+
+  /// El **nombre** del usuario: es a la vez el alias de su tarjeta firmada y su
+  /// `@usuario` (FASE A del `@username`, `docs/username-discovery.md` §22).
+  ///
+  /// `null` si la identidad todavía está bloqueada.
+  String? get name => _material?.identity.alias.value;
 
   /// Clave de firma Ed25519 desbloqueada, como proveedor (P2.2/T4: sellado
   /// saliente y alta de dispositivo en el relay). `null` si la identidad está
@@ -131,6 +189,7 @@ final class OnboardingController extends ChangeNotifier {
 
   /// Arranque: crea identidad, la abre directamente (sin PIN) o pide el PIN.
   Future<void> initialize() async {
+    StartupTrace.mark('identidad: inicio');
     _errorMessage = null;
     try {
       if (!await _services.identityVault.exists()) {
@@ -138,14 +197,20 @@ final class OnboardingController extends ChangeNotifier {
       } else if (await _services.identityVault.requiresPin()) {
         _stage = OnboardingStage.locked;
       } else {
-        final IdentityMaterial? material = await _services.identityVault.load();
+        final IdentityMaterial? material = await StartupTrace.measure(
+          'identityVault.load',
+          _services.identityVault.load,
+        );
         if (material == null) {
           _stage = OnboardingStage.welcome;
         } else {
           _material = material;
           _pin = null;
           _card = _buildCard(material);
-          _contacts = await _loadContacts(null);
+          _contacts = await StartupTrace.measure(
+            'cargar contactos',
+            () => _loadContacts(null),
+          );
           _sessionStartedAt = DateTime.now();
           _stage = OnboardingStage.ready;
         }
@@ -155,6 +220,7 @@ final class OnboardingController extends ChangeNotifier {
       _stage = OnboardingStage.blocked;
     }
     await _loadBiometricsSilently();
+    StartupTrace.mark('identidad: listo ($_stage)');
     notifyListeners();
   }
 
@@ -496,6 +562,64 @@ final class OnboardingController extends ChangeNotifier {
     }
   }
 
+  /// Añade un contacto **compartido dentro de un chat** (`qbola:contact:`).
+  ///
+  /// A diferencia de [acceptContact], aquí nadie ha verificado la huella en
+  /// persona: se guarda como [ContactStatus.pending] y se le pide al usuario
+  /// compararla. Devuelve `true` si se ha añadido; `false` si ya existía o si
+  /// falló.
+  Future<bool> addSharedContact(SharedContact shared) async {
+    _errorMessage = null;
+    if (_material == null) {
+      _errorMessage = 'El vault no está desbloqueado.';
+      notifyListeners();
+      return false;
+    }
+    final ContactId id = ContactId(
+      buildPublicIdentityId(
+        signingKey: shared.signingKey,
+        crypto: _services.crypto,
+      ).value,
+    );
+    final int index = _contacts.indexWhere((Contact c) => c.id == id);
+    if (index >= 0) {
+      final Contact existing = _contacts[index];
+      final bool sameKeys =
+          existing.signingKey == shared.signingKey &&
+          existing.exchangeKey == shared.exchangeKey;
+      if (!sameKeys) {
+        // Identidad distinta con el mismo id: no se adopta en silencio.
+        await _flagIdentityChanged(existing);
+      }
+      return false;
+    }
+    final Contact contact = Contact(
+      id: id,
+      alias: shared.alias,
+      signingKey: shared.signingKey,
+      exchangeKey: shared.exchangeKey,
+      fingerprint: computeIdentityFingerprint(
+        signingKey: shared.signingKey,
+        crypto: _services.crypto,
+      ),
+      status: ContactStatus.pending,
+      source: ContactSource.direct,
+      addedAt: _services.clock.now().toUtc(),
+    );
+    try {
+      final List<Contact> updated = List<Contact>.from(_contacts)
+        ..add(contact);
+      await _services.contactsVault.save(updated, pin: _pin);
+      _contacts = updated;
+      notifyListeners();
+      return true;
+    } catch (error) {
+      _errorMessage = _describe(error);
+      notifyListeners();
+      return false;
+    }
+  }
+
   /// Registra un contacto entrante en estado [ContactStatus.pending]
   /// ("solicitud de mensaje").
   ///
@@ -519,6 +643,76 @@ final class OnboardingController extends ChangeNotifier {
       _contactsWarning =
           'No se pudo registrar la solicitud de mensaje: ${_describe(error)}';
       notifyListeners();
+    }
+  }
+
+  /// Registra una **solicitud de contacto** hacia la tarjeta [card] resuelta por
+  /// `@usuario` (FASE 5, `docs/username-discovery.md` §24).
+  ///
+  /// La firma de la tarjeta ya se verificó al resolver el nombre, pero **no** se
+  /// comparó la huella en persona: el contacto queda en
+  /// [ContactStatus.requested] —se puede conversar, pero sigue «sin verificar»—.
+  ///
+  /// Devuelve el resultado ya resuelto para la UI. Si ya existía, no se vuelve a
+  /// pedir; además aplica la **política anti-spam** (FASE 7,
+  /// `docs/username-discovery.md` §25): cooldown por identidad y límite por
+  /// ventana.
+  Future<ContactRequestResult> requestContact(IdentityCard card) async {
+    if (_material == null) {
+      _errorMessage = 'El vault no está desbloqueado.';
+      notifyListeners();
+      return const ContactRequestResult(ContactRequestStatus.failed);
+    }
+    final ContactId id = ContactId(card.id.value);
+    for (final Contact existing in _contacts) {
+      if (existing.id == id) {
+        return ContactRequestResult(
+          ContactRequestStatus.alreadyContact,
+          contact: existing,
+        );
+      }
+    }
+    final DateTime now = _services.clock.now();
+    final Map<String, DateTime> sent = await _contactRequests.readAll();
+    final DateTime? lastToTarget = sent[id.value];
+    final ContactRequestDecision decision = decideContactRequest(
+      lastRequestToTarget: lastToTarget,
+      recentRequests: sent.values,
+      now: now,
+    );
+    if (decision == ContactRequestDecision.cooldown && lastToTarget != null) {
+      return ContactRequestResult(
+        ContactRequestStatus.cooldown,
+        retryIn: contactRequestCooldownRemaining(
+          lastRequestToTarget: lastToTarget,
+          now: now,
+        ),
+      );
+    }
+    if (decision == ContactRequestDecision.rateLimited) {
+      return const ContactRequestResult(ContactRequestStatus.rateLimited);
+    }
+    try {
+      final Contact requested = _services.contactRegistrar.buildFromCard(
+        card: card,
+        source: ContactSource.username,
+        addedAt: now,
+        status: ContactStatus.requested,
+      );
+      final List<Contact> updated = List<Contact>.from(_contacts)
+        ..add(requested);
+      await _services.contactsVault.save(updated, pin: _pin);
+      _contacts = updated;
+      await _contactRequests.record(id.value, now);
+      notifyListeners();
+      return ContactRequestResult(
+        ContactRequestStatus.sent,
+        contact: requested,
+      );
+    } catch (error) {
+      _errorMessage = _describe(error);
+      notifyListeners();
+      return const ContactRequestResult(ContactRequestStatus.failed);
     }
   }
 
@@ -579,46 +773,104 @@ final class OnboardingController extends ChangeNotifier {
     }
   }
 
-  /// Cambia el alias de la identidad local y vuelve a firmar la tarjeta.
+  /// Cambia el **nombre** del usuario, que es a la vez el alias de la tarjeta y
+  /// su `@usuario` (FASE A, `docs/username-discovery.md` §22).
   ///
-  /// Solo cambia la representación humana: las claves, el ID y la huella
-  /// digital **no** cambian (se derivan del RootSeed). Requiere el vault
-  /// desbloqueado.
-  Future<bool> renameIdentity(String newAlias) async {
+  /// Es **atómico**: primero publica el nombre en el relay con una tarjeta
+  /// re-firmada que aún no se guarda; solo si el servidor lo acepta se guarda
+  /// la identidad renombrada. Así nunca queda un alias sin `@usuario` (ni al
+  /// revés). Las claves, el ID y la huella digital **no** cambian.
+  ///
+  /// Requiere el vault desbloqueado. Devuelve el estado del servidor para que
+  /// la UI explique el resultado (`UsernameController.messageForStatus`).
+  Future<UsernameActionStatus> changeName(
+    String raw, {
+    required bool discoverable,
+  }) async {
     _errorMessage = null;
+    final String normalized = normalizeUsername(raw);
+    if (!isValidUsername(normalized)) {
+      _errorMessage =
+          'El nombre debe tener entre $kUsernameMinLength y '
+          '$kUsernameMaxLength caracteres (letras, números y «_»).';
+      notifyListeners();
+      return UsernameActionStatus.usernameInvalid;
+    }
     final IdentityMaterial? material = _material;
     if (material == null) {
       _errorMessage = 'El vault no está desbloqueado.';
       notifyListeners();
-      return false;
+      return UsernameActionStatus.noSession;
     }
-    final Alias aliasValue;
-    try {
-      aliasValue = Alias(newAlias);
-    } on ArgumentError {
-      _errorMessage =
-          'El alias no puede estar vacío ni superar ${Alias.maxLength} '
-          'caracteres.';
-      notifyListeners();
-      return false;
-    }
+    // Identidad con el nombre nuevo, todavía **sin guardar**: si el servidor
+    // rechaza el nombre, no se toca nada.
     try {
       final IdentityMaterial renamed = _services.identityFactory.fromRootSeed(
         rootSeed: material.rootSeed,
-        alias: aliasValue,
+        alias: Alias(normalized),
         version: material.identity.version,
         createdAt: material.identity.createdAt,
       );
+      final IdentityCard newCard = _buildCard(renamed);
+      final UsernameActionStatus status = await _services.usernameService
+          .publish(
+            username: normalized,
+            card: newCard,
+            discoverable: discoverable,
+            signingSecretKey: renamed.signingSecretKey,
+          );
+      if (status != UsernameActionStatus.ok) {
+        return status;
+      }
       await _services.identityVault.save(renamed, pin: _pin);
       _material = renamed;
-      _card = _buildCard(renamed);
+      _card = newCard;
+      await username.adopt(normalized, discoverable: discoverable);
       notifyListeners();
-      return true;
+      return status;
     } catch (error) {
       _errorMessage = _describe(error);
       notifyListeners();
-      return false;
+      return UsernameActionStatus.unavailable;
     }
+  }
+
+  /// Publica el nombre actual si todavía no está publicado (FASE A §22).
+  ///
+  /// La publicación es **automática**: no hay un botón «Publicar». Este método
+  /// se llama al arrancar y al abrir «Mi nombre», de modo que un alta que falló
+  /// (sin red, nombre ocupado) se reintenta sola. No cambia la visibilidad ya
+  /// elegida: si el nombre ya está publicado, no hace nada.
+  ///
+  /// Devuelve el estado del servidor, o `null` si no hay identidad o el nombre
+  /// no sirve como `@usuario`.
+  Future<UsernameActionStatus?> ensureUsernamePublished({
+    bool discoverable = true,
+  }) async {
+    final IdentityMaterial? material = _material;
+    if (material == null) {
+      return null;
+    }
+    final String name = material.identity.alias.value;
+    final String normalized = normalizeUsername(name);
+    if (!isValidUsername(normalized)) {
+      return null;
+    }
+    if (username.hasUsername && username.username == normalized) {
+      return UsernameActionStatus.ok;
+    }
+    return username.publish(name, discoverable: discoverable);
+  }
+
+  /// Activa o desactiva la **visibilidad** del `@usuario` sin cambiar el nombre.
+  ///
+  /// Con `false` el servidor responde «no existe»: dejas de ser encontrable.
+  Future<UsernameActionStatus> setDiscoverable(bool value) {
+    final IdentityMaterial? material = _material;
+    if (material == null) {
+      return Future<UsernameActionStatus>.value(UsernameActionStatus.noSession);
+    }
+    return username.publish(material.identity.alias.value, discoverable: value);
   }
 
   /// Activa ([pin] no nulo) o desactiva (`null`) la protección por PIN.
@@ -692,4 +944,12 @@ final class OnboardingController extends ChangeNotifier {
 
   String _describe(Object error) =>
       error is DomainError ? error.message : error.toString();
+
+  @override
+  void dispose() {
+    username.dispose();
+    profilePhoto.dispose();
+    callLog.dispose();
+    super.dispose();
+  }
 }

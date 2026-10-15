@@ -1,0 +1,699 @@
+Quiero que trabajemos en la siguiente fase de QBola: **P1.6 — Sistema de Backup y Restauración**.
+
+IMPORTANTE: **NO empieces modificando código inmediatamente.** Primero analiza exhaustivamente la arquitectura actual del proyecto y determina qué tenemos ya implementado y qué podemos reutilizar.
+
+El objetivo es que cuando un usuario desinstale QBola, cambie de teléfono, pierda el dispositivo o reinstale la aplicación, pueda recuperar su información importante mediante una copia de seguridad, siguiendo una filosofía similar a las copias de seguridad de WhatsApp, pero adaptada a la arquitectura, privacidad y modelo P2P de QBola.
+
+## 1. OBJETIVO PRINCIPAL
+
+Diseñar e implementar un sistema de backup que permita respaldar periódicamente:
+
+### DATOS QUE SÍ DEBEN RESPALDARSE
+
+- Identidad de usuario.
+- Información necesaria para recuperar la cuenta.
+- `@usuario`.
+- Perfil y configuración importante.
+- Contactos/datos del Contacts Vault que sean recuperables.
+- Conversaciones.
+- Mensajes de texto.
+- Metadatos necesarios de las conversaciones.
+- Grupos, si ya existen.
+- Estados necesarios para reconstruir correctamente las conversaciones.
+- Información criptográfica estrictamente necesaria para poder recuperar la identidad y acceder nuevamente a los datos.
+
+### DATOS QUE NO DEBEN RESPALDARSE
+
+NO incluir:
+
+- Fotos.
+- Videos.
+- Archivos multimedia pesados.
+- Caché.
+- Miniaturas temporales.
+- Archivos temporales.
+- Datos que puedan regenerarse automáticamente.
+
+La idea es que el backup sea relativamente pequeño.
+
+---
+
+# 2. DESTINOS DEL BACKUP
+
+Queremos soportar DOS destinos.
+
+## A. Backup local
+
+La aplicación debe poder crear una copia de seguridad:
+
+- En el almacenamiento local del dispositivo.
+- De forma manual.
+- Opcionalmente de forma automática.
+- Cifrada.
+- Con integridad verificable.
+- Restaurable desde QBola.
+
+El usuario debería poder exportarla/importarla cuando sea necesario.
+
+## B. Google Drive
+
+Queremos permitir:
+
+- Conectar una cuenta Google.
+- Autorizar QBola para almacenar el backup.
+- Subir el backup cifrado a Google Drive.
+- Descargarlo posteriormente.
+- Restaurarlo en otro dispositivo.
+
+IMPORTANTE:
+
+Google Drive NO debe recibir datos de conversaciones en texto plano.
+
+El backup debe cifrarse **ANTES de salir del dispositivo**.
+
+Google Drive debe almacenar solamente el archivo cifrado.
+
+---
+
+# 3. PRIVACIDAD Y SEGURIDAD
+
+Este punto es CRÍTICO.
+
+No quiero un sistema que simplemente haga:
+
+```text
+JSON → Google Drive
+```
+
+El backup debe tener una arquitectura de seguridad seria.
+
+Antes de implementar, analiza las capacidades criptográficas que QBola YA utiliza.
+
+No inventes un segundo sistema criptográfico si podemos reutilizar el existente.
+
+Determina:
+
+- Qué claves existen actualmente.
+- Cómo se almacenan.
+- Cómo se protege la identidad.
+- Qué claves son necesarias para restaurar.
+- Qué información puede incluirse en el backup.
+- Qué información nunca debería salir del dispositivo.
+- Cómo proteger el backup contra lectura por terceros.
+
+El archivo almacenado localmente o en Drive debe estar cifrado.
+
+Además debe existir:
+
+- checksum/hash de integridad;
+- versión del formato;
+- validación del backup;
+- detección de corrupción;
+- protección contra backups manipulados;
+- versionado del esquema.
+
+---
+
+# 4. FORMATO DEL BACKUP
+
+Propón primero un formato razonable.
+
+Por ejemplo, conceptualmente:
+
+```text
+QBola Backup
+│
+├── manifest
+│   ├── formatVersion
+│   ├── createdAt
+│   ├── appVersion
+│   ├── backupId
+│   ├── deviceId / metadata necesaria
+│   ├── checksum
+│   └── encryptionVersion
+│
+├── identity
+│
+├── account
+│   ├── username
+│   └── profile
+│
+├── contacts
+│
+├── conversations
+│   ├── conversation_001
+│   │   ├── metadata
+│   │   └── messages
+│   ├── conversation_002
+│   └── ...
+│
+└── encryptedPayload
+```
+
+Esto es solamente una referencia conceptual.
+
+Analiza la arquitectura actual y propón el formato REAL que mejor encaje con el proyecto.
+
+---
+
+# 5. BACKUP INCREMENTAL / COMPLETO
+
+Analiza si necesitamos:
+
+### Opción A
+Backup completo cada vez.
+
+o
+
+### Opción B
+Backup completo inicial + incrementales.
+
+Quiero que evalúes:
+
+- tamaño esperado;
+- complejidad;
+- rendimiento;
+- riesgo de corrupción;
+- facilidad de restauración;
+- consumo de almacenamiento;
+- comportamiento con miles de mensajes.
+
+Para la primera implementación, prioriza:
+
+**seguridad + fiabilidad + simplicidad**
+
+antes que optimizaciones prematuras.
+
+Si un backup completo es suficientemente pequeño, probablemente sea preferible inicialmente.
+
+---
+
+# 6. ROTACIÓN DE BACKUPS
+
+No quiero que un backup nuevo destruya inmediatamente el anterior.
+
+Ejemplo:
+
+```text
+QBola Backups/
+
+backup-2026-10-06
+backup-2026-10-07
+backup-2026-10-08
+```
+
+Propón una política razonable.
+
+Por ejemplo:
+
+- mantener las últimas 3–7 copias;
+- eliminar las más antiguas automáticamente;
+- nunca eliminar una copia si la nueva todavía no fue validada;
+- subir primero;
+- verificar integridad;
+- marcar como válida;
+- luego aplicar rotación.
+
+---
+
+# 7. RESTAURACIÓN
+
+El flujo debe permitir:
+
+```text
+Instalar QBola
+       ↓
+Abrir aplicación
+       ↓
+"Restaurar copia de seguridad"
+       ↓
+Elegir:
+   Local
+   Google Drive
+       ↓
+Seleccionar backup
+       ↓
+Verificar integridad
+       ↓
+Desencriptar
+       ↓
+Validar estructura
+       ↓
+Mostrar resumen
+       ↓
+Confirmar restauración
+       ↓
+Restaurar datos
+       ↓
+Reconstruir conversaciones
+       ↓
+Restaurar identidad
+```
+
+Debe existir una pantalla de confirmación antes de sobrescribir datos existentes.
+
+---
+
+# 8. CAMBIO DE TELÉFONO
+
+Este escenario es especialmente importante.
+
+Ejemplo:
+
+Usuario tiene:
+
+```text
+Teléfono A
+QBola
+@usuario
+5000 mensajes
+Contacts Vault
+```
+
+Compra:
+
+```text
+Teléfono B
+```
+
+Instala QBola.
+
+Debe poder:
+
+```text
+Iniciar recuperación
+       ↓
+Google Drive
+       ↓
+Seleccionar backup
+       ↓
+Desbloquear backup
+       ↓
+Restaurar
+```
+
+Y terminar con:
+
+```text
+@usuario
+Contactos
+Conversaciones
+Mensajes
+Configuración
+```
+
+sin tener que reconstruir manualmente toda su información.
+
+---
+
+# 9. MULTIMEDIA
+
+Las fotos y videos NO deben incluirse físicamente en el backup.
+
+Pero analiza cómo funciona actualmente el almacenamiento multimedia de QBola.
+
+Si actualmente los mensajes contienen referencias a archivos multimedia, debemos conservar los metadatos/referencias necesarios.
+
+Por ejemplo:
+
+```text
+Mensaje:
+"mira esta foto"
+
+attachmentId:
+abc123
+
+type:
+image
+```
+
+El backup conserva:
+
+```text
+attachmentId
+type
+metadata necesaria
+```
+
+pero NO:
+
+```text
+foto.jpg
+video.mp4
+```
+
+Después de restaurar:
+
+- si el multimedia sigue disponible, se puede recuperar;
+- si no está disponible, el mensaje debe seguir existiendo correctamente y mostrar que el archivo ya no está disponible.
+
+NO diseñes todavía un sistema de backup de multimedia.
+
+---
+
+# 10. BACKUP AUTOMÁTICO
+
+Quiero que analices cómo implementar:
+
+### Manual
+
+```text
+Configuración
+→ Copia de seguridad
+→ Crear copia ahora
+```
+
+### Automático
+
+Opciones:
+
+```text
+Desactivado
+Diario
+Semanal
+```
+
+Analiza las capacidades actuales del proyecto para ejecutar tareas periódicas en Flutter.
+
+No agregues dependencias innecesarias.
+
+El backup automático debe:
+
+- ejecutarse de forma segura;
+- evitar múltiples backups simultáneos;
+- no bloquear la interfaz;
+- poder reintentarse si falla;
+- registrar el resultado;
+- informar cuándo fue el último backup exitoso.
+
+---
+
+# 11. ESTADO DEL BACKUP
+
+La pantalla debería poder mostrar algo como:
+
+```text
+Copia de seguridad
+
+Última copia:
+Hoy, 02:15
+
+Destino:
+Google Drive
+
+Estado:
+✓ Copia completada
+
+Tamaño:
+2.8 MB
+
+Contenido:
+• Cuenta
+• Contactos
+• 4.821 mensajes
+
+Multimedia:
+No incluido
+```
+
+Si falla:
+
+```text
+⚠ No se pudo completar la copia
+
+Motivo:
+Sin conexión a Internet
+
+Reintentar
+```
+
+---
+
+# 12. GOOGLE DRIVE
+
+Antes de implementar la integración:
+
+AUDITA si el proyecto ya tiene alguna integración Google existente.
+
+Determina:
+
+- autenticación Google existente;
+- dependencias actuales;
+- paquetes Flutter existentes;
+- permisos;
+- arquitectura que ya utilizamos.
+
+No agregues otra solución si podemos reutilizar algo existente.
+
+Si no existe integración, propón la arquitectura mínima necesaria.
+
+Quiero evitar depender de un backend propio para almacenar los backups si Google Drive puede hacerlo directamente.
+
+---
+
+# 13. CRÍTICO: NO DUPLICAR ARQUITECTURA
+
+Antes de modificar código debes investigar:
+
+- modelos actuales;
+- repositorios;
+- servicios;
+- almacenamiento local;
+- base de datos;
+- cifrado;
+- identity;
+- Contacts Vault;
+- mensajes;
+- conversaciones;
+- attachments;
+- configuración;
+- autenticación;
+- navegación;
+- dependency injection;
+- providers/controllers;
+- tests existentes.
+
+Busca específicamente todo lo relacionado con:
+
+```text
+identity
+user
+username
+contacts
+vault
+message
+conversation
+chat
+attachment
+media
+storage
+database
+encryption
+crypto
+key
+backup
+restore
+google
+drive
+auth
+```
+
+No asumas nombres de archivos.
+
+---
+
+# 14. PRIMERA FASE — SOLO AUDITORÍA
+
+En esta primera respuesta NO implementes nada.
+
+Entrégame:
+
+## A. Inventario
+
+Qué componentes actuales debemos reutilizar.
+
+## B. Datos
+
+Una tabla:
+
+| Dato | Existe actualmente | Backup | Motivo |
+|---|---|---|---|
+
+## C. Criptografía
+
+Explica:
+
+- qué usamos actualmente;
+- qué debemos proteger;
+- cómo podría cifrarse el backup;
+- qué NO debemos guardar.
+
+## D. Arquitectura propuesta
+
+Algo como:
+
+```text
+BackupService
+      │
+      ├── BackupSerializer
+      │
+      ├── BackupEncryptor
+      │
+      ├── BackupValidator
+      │
+      ├── LocalBackupProvider
+      │
+      └── GoogleDriveBackupProvider
+```
+
+pero adáptalo a la arquitectura real del proyecto.
+
+## E. Flujo de restauración
+
+Explica paso a paso.
+
+## F. Dependencias
+
+Qué paquetes ya tenemos y cuáles, si realmente son necesarios, habría que agregar.
+
+## G. Riesgos
+
+Identifica problemas potenciales antes de escribir código.
+
+## H. Plan de implementación
+
+Divide P1.6 en fases pequeñas y verificables.
+
+Por ejemplo:
+
+```text
+P1.6a — Modelo/formato de backup
+P1.6b — Serialización
+P1.6c — Cifrado
+P1.6d — Backup local
+P1.6e — Restauración local
+P1.6f — Google Drive
+P1.6g — Backup automático
+P1.6h — UI
+P1.6i — Tests
+P1.6j — Hardening
+```
+
+Puedes modificar estas fases si después de auditar el código consideras que otra división es mejor.
+
+---
+
+# 15. REGLAS DE IMPLEMENTACIÓN
+
+Cuando pasemos a implementar:
+
+1. No hagas un refactor general.
+2. No reemplaces arquitectura existente sin necesidad.
+3. Reutiliza servicios actuales.
+4. No dupliques almacenamiento.
+5. No dupliques criptografía.
+6. No almacenes mensajes en texto plano en Drive.
+7. No incluyas fotos/videos dentro del backup.
+8. No rompas compatibilidad con los backups futuros.
+9. Todo cambio debe tener tests.
+10. Después de cada fase ejecuta:
+   - `flutter analyze`
+   - tests relevantes
+   - tests completos cuando corresponda.
+11. No avances automáticamente a la siguiente fase si la anterior tiene errores.
+12. Mantén compatibilidad con los 143+ tests actuales.
+13. No elimines funcionalidades existentes.
+14. No inventes APIs o servicios sin comprobar primero el código existente.
+
+---
+
+# 16. CRITERIOS DE ÉXITO
+
+Consideraremos P1.6 correctamente implementado cuando podamos demostrar:
+
+### Caso 1
+
+Crear usuario:
+
+```text
+@yersey
+```
+
+Enviar mensajes.
+
+Crear contactos.
+
+Crear backup.
+
+Eliminar/reinstalar aplicación.
+
+Restaurar.
+
+Resultado:
+
+```text
+@yersey
+✓ contactos
+✓ conversaciones
+✓ mensajes
+```
+
+### Caso 2
+
+Backup en Google Drive.
+
+Instalar QBola en otro dispositivo.
+
+Descargar backup.
+
+Restaurar.
+
+Resultado correcto.
+
+### Caso 3
+
+Backup corrupto.
+
+Resultado:
+
+```text
+Backup inválido
+```
+
+y NO se destruyen los datos actuales.
+
+### Caso 4
+
+Backup manipulado.
+
+Debe detectarse.
+
+### Caso 5
+
+Backup sin multimedia.
+
+Los mensajes continúan funcionando correctamente.
+
+### Caso 6
+
+Existen varias copias.
+
+Una antigua debe poder restaurarse aunque la última esté corrupta.
+
+---
+
+## IMPORTANTE
+
+No quiero una solución genérica de "backup Flutter".
+
+Quiero una solución diseñada específicamente para **la arquitectura actual de QBola**.
+
+Primero inspecciona el proyecto.
+
+Después dime:
+
+**"Auditoría P1.6 completada"**
+
+y entrégame el análisis, la arquitectura propuesta, los archivos que habría que tocar y el plan de implementación.
+
+**NO MODIFIQUES CÓDIGO TODAVÍA.**

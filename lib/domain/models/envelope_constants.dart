@@ -93,9 +93,16 @@ int messageContentTypeToWire(MessageContentType type) => switch (type) {
   MessageContentType.video => 4,
   MessageContentType.document => 5,
   MessageContentType.contact => 6,
+  MessageContentType.call => 7,
+  // T8: acuse de entrega/lectura (extensión de protocolo).
+  MessageContentType.receipt => 8,
+  // `profilePhoto` es un tipo **solo local**: en el cableado viaja como `image`
+  // (el receptor lo reclasifica leyendo el nombre del descriptor). Así no hay
+  // que ampliar el mapa congelado ni romper a versiones anteriores.
+  MessageContentType.profilePhoto => 3,
 };
 
-/// Inverso del mapa congelado. Valores 0 y 7–255 → `InvalidPayload`.
+/// Inverso del mapa congelado. Valores 0 y 9–255 → `InvalidPayload`.
 MessageContentType messageContentTypeFromWire(int value) => switch (value) {
   1 => MessageContentType.text,
   2 => MessageContentType.audio,
@@ -103,5 +110,7 @@ MessageContentType messageContentTypeFromWire(int value) => switch (value) {
   4 => MessageContentType.video,
   5 => MessageContentType.document,
   6 => MessageContentType.contact,
+  7 => MessageContentType.call,
+  8 => MessageContentType.receipt,
   _ => throw InvalidPayload('contentType no soportado en v1: $value'),
 };

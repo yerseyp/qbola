@@ -6,6 +6,7 @@ import 'package:qbola/app/onboarding_controller.dart';
 import 'package:qbola/ui/navigation/qbola_page_transitions.dart';
 import 'package:qbola/ui/onboarding/add_contact_screen.dart';
 import 'package:qbola/ui/onboarding/scan_qr_screen.dart';
+import 'package:qbola/ui/onboarding/search_username_screen.dart';
 import 'package:qbola/ui/theme/qbola_tokens.dart';
 
 /// Abre el alta de contacto (pantalla de opciones).
@@ -139,6 +140,18 @@ class _AddContactOptionsScreenState extends State<AddContactOptionsScreen> {
     }
   }
 
+  /// Abre la búsqueda por `@usuario` (descubrimiento global exacto).
+  Future<void> _searchUsername() async {
+    await Navigator.of(context).push<void>(
+      QbolaPageRoute<void>(
+        builder: (_) => SearchUsernameScreen(
+          controller: widget.controller,
+          conversations: widget.conversations,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final TextTheme textTheme = Theme.of(context).textTheme;
@@ -164,6 +177,13 @@ class _AddContactOptionsScreenState extends State<AddContactOptionsScreen> {
               subtitle: 'Desde una imagen de tu galería',
               busy: _importing,
               onTap: _import,
+            ),
+            const SizedBox(height: QbolaSpacing.lg),
+            _OptionCard(
+              icon: Icons.alternate_email,
+              title: 'Buscar por @usuario',
+              subtitle: 'Por su nombre en Qbolá',
+              onTap: _searchUsername,
             ),
             const SizedBox(height: QbolaSpacing.lg),
             _OptionCard(

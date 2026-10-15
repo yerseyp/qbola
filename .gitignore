@@ -58,3 +58,9 @@ app.*.map.json
 # Release y la web apunta a esa URL. Así el historial de git no crece con
 # cada versión (~92 MB cada una). Ver landing/release.ps1.
 /landing/assets/downloads/*.apk
+
+# Secretos de Firebase/FCM (push ciego, docs/p2-2-paso3-supabase.md §16).
+# El JSON de cuenta de servicio lleva una clave privada: NUNCA se commitea.
+/android/app/google-services.json
+/service-account.json
+/*firebase-adminsdk*.json

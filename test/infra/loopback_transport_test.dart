@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/received_envelope.dart';
 import 'package:qbola/domain/models/transport.dart';
 import 'package:qbola/domain/models/value_types.dart';
 import 'package:qbola/infra/transport/loopback_transport.dart';
@@ -50,7 +51,9 @@ void main() {
       await b.start();
 
       final received = Completer<Envelope>();
-      final subscription = b.incoming.listen(received.complete);
+      final subscription = b.incoming.listen(
+        (ReceivedEnvelope r) => received.complete(r.envelope),
+      );
 
       final envelope = _envelope(to: 'B');
       final result = await a.send(

@@ -15,7 +15,10 @@ import 'package:qbola/domain/models/envelope_constants.dart'
     show kMessageIdBytes;
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/message.dart';
+import 'package:qbola/domain/models/message_payload.dart';
+import 'package:qbola/domain/models/message_receipt.dart';
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/received_envelope.dart';
 import 'package:qbola/domain/models/transport.dart';
 import 'package:qbola/domain/models/value_types.dart';
 import 'package:qbola/infra/codec/envelope_service.dart';
@@ -159,9 +162,9 @@ void main() {
 
     // B consume el stream del transporte y persiste.
     final Completer<void> persisted = Completer<void>();
-    final StreamSubscription<Envelope> sub = bobTransport.incoming.listen(
-      (Envelope e) async {
-        await bobService.handleIncoming(e);
+    final StreamSubscription<ReceivedEnvelope> sub = bobTransport.incoming.listen(
+      (ReceivedEnvelope r) async {
+        await bobService.handleIncoming(r.envelope);
         if (!persisted.isCompleted) {
           persisted.complete();
         }
@@ -190,5 +193,89 @@ void main() {
     expect(relay.stored.single.ciphertext, equals(envelope.ciphertext));
     await bobClient.ack(envelope.id);
     expect(relay.stored, isEmpty);
+  });
+
+  test('E2E local: la cita (replyTo) viaja y se descifra en el receptor', () async {
+    final Contact bobContact = _contactFrom(bob, 'contact-bob', 'bob');
+    final LocalMessagingService aliceService = LocalMessagingService(
+      store: store,
+      localIdentity: alice.identity,
+      contacts: () => <Contact>[bobContact],
+      conversations: DriftConversationRepository(store.database),
+      messages: DriftMessageRepository(store.database),
+      outbox: DriftOutboxRepository(store.database),
+      blobs: blobs,
+      envelopes: envelopes,
+      crypto: crypto,
+      clock: clock,
+      signingSecretKey: () => alice.signingSecretKey,
+      exchangeSecretKey: () => alice.exchangeSecretKey,
+    );
+
+    final MessageId originalId = _messageId(3);
+    final BlobRef ref = await blobs.put(
+      Uint8List.fromList(utf8.encode('respuesta')),
+      contentType: 'text/plain',
+    );
+    final Message outgoing = await aliceService.createOutgoing(
+      recipient: bobContact.id,
+      contentType: MessageContentType.text,
+      payloadRef: ref,
+      replyTo: originalId,
+    );
+    final Envelope env = await aliceService.sealOutgoing(outgoing);
+
+    final MessagePayload payload = envelopes.open(
+      envelope: env,
+      ownSigningKey: bob.identity.signingKey,
+      ownExchangeSecretKey: bob.exchangeSecretKey,
+      resolveSenderSigningKey: (Uint8List _) => alice.identity.signingKey.bytes,
+      allowUnknownSender: true,
+    );
+    expect(payload.replyTo, originalId);
+  });
+
+  test('E2E local: el acuse (T8) viaja como contentType receipt', () async {
+    final Contact bobContact = _contactFrom(bob, 'contact-bob', 'bob');
+    final LocalMessagingService aliceService = LocalMessagingService(
+      store: store,
+      localIdentity: alice.identity,
+      contacts: () => <Contact>[bobContact],
+      conversations: DriftConversationRepository(store.database),
+      messages: DriftMessageRepository(store.database),
+      outbox: DriftOutboxRepository(store.database),
+      blobs: blobs,
+      envelopes: envelopes,
+      crypto: crypto,
+      clock: clock,
+      signingSecretKey: () => alice.signingSecretKey,
+      exchangeSecretKey: () => alice.exchangeSecretKey,
+    );
+
+    final MessageId targetId = _messageId(11);
+    final MessageReceipt receipt = MessageReceipt(
+      kind: ReceiptKind.delivered,
+      messageId: targetId,
+    );
+    final BlobRef ref = await blobs.put(
+      receipt.encode(),
+      contentType: 'application/json',
+    );
+    final Message outgoing = await aliceService.createOutgoing(
+      recipient: bobContact.id,
+      contentType: MessageContentType.receipt,
+      payloadRef: ref,
+    );
+    final Envelope env = await aliceService.sealOutgoing(outgoing);
+
+    final MessagePayload payload = envelopes.open(
+      envelope: env,
+      ownSigningKey: bob.identity.signingKey,
+      ownExchangeSecretKey: bob.exchangeSecretKey,
+      resolveSenderSigningKey: (Uint8List _) => alice.identity.signingKey.bytes,
+      allowUnknownSender: true,
+    );
+    expect(payload.contentType, MessageContentType.receipt);
+    expect(MessageReceipt.decode(payload.body).messageId, targetId);
   });
 }

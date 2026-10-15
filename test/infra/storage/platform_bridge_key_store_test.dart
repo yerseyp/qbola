@@ -40,6 +40,12 @@ final class _FakeBridge implements PlatformBridge {
     calls.add('deleteKey:$handle');
     items.remove(handle);
   }
+
+  @override
+  Future<bool> hasAllFilesAccess() async => true;
+
+  @override
+  Future<void> requestAllFilesAccess() async {}
 }
 
 Uint8List _dmk(int base) =>

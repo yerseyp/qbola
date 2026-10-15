@@ -17,4 +17,13 @@ abstract class PlatformBridge {
 
   /// Elimina la clave asociada a [handle].
   Future<void> deleteKey({required String handle});
+
+  /// `true` si la app puede escribir en el **almacenamiento público** (Android:
+  /// permiso «Acceso a todos los archivos»). En el resto de plataformas, `true`.
+  Future<bool> hasAllFilesAccess();
+
+  /// Abre los ajustes del sistema para conceder el acceso al almacenamiento
+  /// público. No espera al resultado: el llamador vuelve a comprobar
+  /// [hasAllFilesAccess] cuando el usuario regresa.
+  Future<void> requestAllFilesAccess();
 }

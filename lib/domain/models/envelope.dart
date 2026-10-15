@@ -4,6 +4,14 @@ import 'package:qbola/core/codec/byte_utils.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/value_types.dart';
 
+/// Etiqueta de **enrutamiento** del sobre (ver [Envelope.kind]).
+///
+/// NO forma parte del formato cableado ni del cifrado: es metadata que el relay
+/// usa para decidir el aviso push (`msg` = mensaje, `call` = llamada). El relay
+/// sigue ciego al contenido.
+const String kEnvelopeKindMessage = 'msg';
+const String kEnvelopeKindCall = 'call';
+
 /// Envelope: la única unidad que ve la capa de transporte.
 ///
 /// Modela el **Header del `Provisional E2EE Envelope v1`** aplanado junto con
@@ -27,6 +35,7 @@ final class Envelope {
     Uint8List? signature,
     Uint8List? ephemeralPublicKey,
     Uint8List? nonce,
+    this.kind = kEnvelopeKindMessage,
   }) : _ciphertext = Uint8List.fromList(ciphertext),
        _signature = Uint8List.fromList(signature ?? Uint8List(0)),
        _ephemeralPublicKey = Uint8List.fromList(
@@ -45,6 +54,11 @@ final class Envelope {
   final DateTime createdAt;
   final Duration ttl;
   final int hopLimit;
+
+  /// Etiqueta de enrutamiento (`msg` | `call`). Metadata del relay: **no** se
+  /// codifica en el cableado ni participa de la identidad criptográfica del
+  /// sobre, así que no entra en `==`/`hashCode`.
+  final String kind;
 
   final Uint8List _ciphertext;
   final Uint8List _signature;
@@ -72,6 +86,7 @@ final class Envelope {
     Uint8List? signature,
     Uint8List? ephemeralPublicKey,
     Uint8List? nonce,
+    String? kind,
   }) => Envelope(
     version: version,
     id: id,
@@ -84,6 +99,7 @@ final class Envelope {
     signature: signature ?? _signature,
     ephemeralPublicKey: ephemeralPublicKey ?? _ephemeralPublicKey,
     nonce: nonce ?? _nonce,
+    kind: kind ?? this.kind,
   );
 
   @override

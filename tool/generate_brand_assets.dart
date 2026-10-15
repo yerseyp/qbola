@@ -26,6 +26,24 @@ const String _foregroundTarget = 'assets/branding/qbola-icon-foreground.png';
 const String _backgroundTarget = 'assets/branding/qbola-icon-background.png';
 const int _size = 1024;
 
+/// Icono **pequeño de notificación** (Android): silueta monocroma blanca con
+/// fondo transparente. El launcher es un icono adaptativo multicolor y **no**
+/// sirve para la barra de estado, que exige un `drawable` monocromo.
+/// Nombre del recurso: `ic_stat_qbola` (el plugin lo resuelve como `drawable`).
+///
+/// Densidades Android → tamaño en px del icono de notificación.
+const Map<String, int> _notificationIconSizes = <String, int>{
+  'mdpi': 24,
+  'hdpi': 36,
+  'xhdpi': 48,
+  'xxhdpi': 72,
+  'xxxhdpi': 96,
+};
+
+/// Umbral de luminancia que aísla el **monograma claro** del logo (el símbolo
+/// es un cuadrado de color con el monograma en claro dentro).
+const num _glyphLuminanceThreshold = 200;
+
 /// Fracción central del lienzo garantizada frente a la máscara del adaptive
 /// icon (72×72 dp de 108×108 dp ≈ 0.667). Se usa un valor algo más conservador.
 const double _safeZoneFraction = 0.66;
@@ -48,6 +66,7 @@ void main() {
   _writeBrandLogo(logo);
   _writeLauncherLayers(logo);
   _writeWordmark(wordmark);
+  _writeNotificationIcon(logo);
 }
 
 /// Decodifica [path] o informa del error y devuelve `null`.
@@ -164,6 +183,115 @@ void _writeWordmark(img.Image source) {
     'Escrito $_wordmarkTarget '
     '(nombre ${targetWidth}x$targetHeight en lienzo ${_size}x$_size)',
   );
+}
+
+/// Icono pequeño de **notificación** (Android) derivado del monograma claro del
+/// logo: silueta monocroma blanca con fondo transparente en `drawable-*dpi`.
+///
+/// Android pinta el small icon con una silueta; el launcher adaptativo no sirve.
+/// Se recorta al monograma (luminancia alta) y se centra con un margen del 8 %
+/// para que la máscara de la barra de estado no lo toque.
+void _writeNotificationIcon(img.Image source) {
+  final img.Image mask = _brightGlyphMask(source);
+  final _Rect? bounds = _significantBounds(mask);
+  if (bounds == null) {
+    stderr.writeln('El logo no tiene un monograma claro reconocible.');
+    exitCode = 1;
+    return;
+  }
+  final img.Image content = img.copyCrop(
+    mask,
+    x: bounds.left,
+    y: bounds.top,
+    width: bounds.width,
+    height: bounds.height,
+  );
+
+  _notificationIconSizes.forEach((String density, int size) {
+    final int inset = (size * 0.08).round();
+    final int target = math.max(1, size - inset * 2);
+    final double scale = target / math.max(content.width, content.height);
+    final int targetWidth = math.max(1, (content.width * scale).round());
+    final int targetHeight = math.max(1, (content.height * scale).round());
+    final img.Image icon = img.Image(width: size, height: size, numChannels: 4);
+    img.compositeImage(
+      icon,
+      img.copyResize(
+        content,
+        width: targetWidth,
+        height: targetHeight,
+        interpolation: img.Interpolation.average,
+      ),
+      center: true,
+    );
+    final String path =
+        'android/app/src/main/res/drawable-$density/ic_stat_qbola.png';
+    File(path).writeAsBytesSync(img.encodePng(icon));
+    stdout.writeln('Escrito $path (${size}x$size)');
+  });
+}
+
+/// Máscara blanca opaca del **monograma claro** del logo (luminancia por encima
+/// del umbral); el resto queda transparente.
+img.Image _brightGlyphMask(img.Image source) {
+  final img.Image mask = img.Image(
+    width: source.width,
+    height: source.height,
+    numChannels: 4,
+  );
+  for (int y = 0; y < source.height; y++) {
+    for (int x = 0; x < source.width; x++) {
+      final p = source.getPixel(x, y);
+      if (p.a <= 200) {
+        continue;
+      }
+      final num luminance = 0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b;
+      if (luminance > _glyphLuminanceThreshold) {
+        mask.setPixelRgba(x, y, 255, 255, 255, 255);
+      }
+    }
+  }
+  return mask;
+}
+
+/// Caja envolvente del monograma ignorando motas sueltas: solo se consideran
+/// filas y columnas con una densidad mínima de píxeles (evita que un borde
+/// brillante aislado infle el recorte).
+_Rect? _significantBounds(img.Image mask) {
+  final List<int> columnCount = List<int>.filled(mask.width, 0);
+  final List<int> rowCount = List<int>.filled(mask.height, 0);
+  for (int y = 0; y < mask.height; y++) {
+    for (int x = 0; x < mask.width; x++) {
+      if (mask.getPixel(x, y).a > 0) {
+        columnCount[x]++;
+        rowCount[y]++;
+      }
+    }
+  }
+  final int minColumn =
+      math.max(1, (mask.height * 0.02).round());
+  final int minRow = math.max(1, (mask.width * 0.02).round());
+
+  int minX = -1;
+  int maxX = -1;
+  int minY = -1;
+  int maxY = -1;
+  for (int x = 0; x < mask.width; x++) {
+    if (columnCount[x] >= minColumn) {
+      if (minX < 0) minX = x;
+      maxX = x;
+    }
+  }
+  for (int y = 0; y < mask.height; y++) {
+    if (rowCount[y] >= minRow) {
+      if (minY < 0) minY = y;
+      maxY = y;
+    }
+  }
+  if (minX < 0 || minY < 0) {
+    return null;
+  }
+  return _Rect(minX, minY, maxX - minX + 1, maxY - minY + 1);
 }
 
 /// Caja envolvente de los píxeles con alpha por encima del umbral.

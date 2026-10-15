@@ -943,23 +943,41 @@ La señalización podrá utilizar la red P2P existente.
 
 La llamada no deberá depender de un servidor central propio.
 
+Decisión adoptada (detalle en docs/p2-6-llamadas-voz.md):
+
+- La señalización se transporta por Supabase Realtime, en un canal dedicado por
+  conversación, cifrada y firmada de extremo a extremo (Ed25519 + X25519).
+- La media (audio/vídeo) usa WebRTC P2P y NUNCA pasa por Supabase.
+- No se requiere un VPS propio para llamar.
+- STUN es el camino principal; TURN es OPCIONAL (fallback futuro), no requisito.
+- Las llamadas son una capacidad PARALELA a la mensajería: no la modifican.
+
 ---
 
 # 41. WebRTC
 
-WebRTC puede ser considerado para media en tiempo real, pero no deberá introducirse simplemente porque "es lo habitual".
+Decisión: WebRTC ES la tecnología de media para las llamadas 1:1 (audio y,
+después, vídeo), SEPARADA de la mensajería.
 
-Primero se deberá comprobar:
+- La señalización (SDP/ICE) se transporta por Supabase Realtime en un canal
+  dedicado por conversación, cifrada y firmada de extremo a extremo. El
+  servidor no ve SDP/ICE en claro.
+- La media WebRTC es P2P y NUNCA pasa por Supabase.
+- Se usa STUN para facilitar el P2P; la conexión directa es preferida pero NO
+  garantizada (NAT/firewall pueden impedirla).
+- TURN es una capacidad OPCIONAL de fallback. Qbolá funciona sin TURN y sin
+  VPS propio; el VPS solo se consideraría para mejorar la conectividad en redes
+  donde el P2P falla.
+- Las credenciales TURN, si se usan, son temporales; nunca credenciales
+  estáticas dentro del APK.
+- La solución de llamadas es PARALELA a la mensajería: no modifica Envelope v1,
+  BlobStore, RelayClient, SupabaseRelayClient ni la Realtime de mensajes.
+- NAT, consumo y compatibilidad Android/iOS se validan con pruebas reales
+  (Wi-Fi/móvil, distancias geográficas; ver docs/p2-6-llamadas-voz.md §12).
 
-- integración con el transporte P2P;
-- señalización sin backend central;
-- NAT traversal;
-- relay;
-- consumo;
-- compatibilidad Android/iOS;
-- comportamiento offline/local.
-
-Si WebRTC requiere infraestructura que contradice la filosofía del proyecto, se deberá separar la solución de llamadas de la mensajería.
+Si en el futuro WebRTC requiriese infraestructura que contradijese la filosofía
+del proyecto, la solución de llamadas se mantendrá separada de la mensajería
+(ya lo está).
 
 ---
 

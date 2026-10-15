@@ -1,28 +1,47 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qbola/app/active_chat.dart';
+import 'package:qbola/app/call_scope.dart';
 import 'package:qbola/app/conversations_controller.dart';
 import 'package:qbola/app/onboarding_controller.dart';
+import 'package:qbola/app/presence_controller.dart';
 import 'package:qbola/app/settings_controller.dart';
+import 'package:qbola/domain/chat/voice_record_policy.dart';
+import 'package:qbola/domain/contact/contact_card_codec.dart';
+import 'package:qbola/domain/contracts/file_transfer.dart';
+import 'package:qbola/domain/models/call_log.dart';
 import 'package:qbola/domain/models/contact.dart';
 import 'package:qbola/domain/models/enums.dart';
+import 'package:qbola/domain/models/file_attachment.dart' show MediaThumbnail;
 import 'package:qbola/infra/audio/voice_recorder.dart';
+import 'package:qbola/ui/chat/attachment_panel.dart';
+import 'package:qbola/ui/chat/attachment_thumbnail.dart';
 import 'package:qbola/ui/chat/call_screen.dart';
+import 'package:qbola/ui/chat/chat_background.dart';
 import 'package:qbola/ui/chat/chat_media_screen.dart';
+import 'package:qbola/ui/chat/message_actions.dart';
 import 'package:qbola/ui/components/audio_message_bubble.dart';
 import 'package:qbola/ui/components/chat_bubble.dart';
+import 'package:qbola/ui/components/contact_message_bubble.dart';
+import 'package:qbola/ui/components/file_message_bubble.dart';
+import 'package:qbola/ui/components/file_type_visual.dart';
 import 'package:qbola/ui/components/identity_status_badge.dart';
 import 'package:qbola/ui/components/list_tiles.dart';
+import 'package:qbola/ui/components/media_album_bubble.dart';
 import 'package:qbola/ui/components/qbola_avatar.dart';
 import 'package:qbola/ui/components/qbola_empty_state.dart';
+import 'package:qbola/ui/components/qbola_floating_bar.dart';
 import 'package:qbola/ui/components/qbola_section.dart';
 import 'package:qbola/ui/navigation/qbola_page_transitions.dart';
 import 'package:qbola/ui/onboarding/add_contact_options_screen.dart';
 import 'package:qbola/ui/onboarding/notice_banner.dart';
+import 'package:qbola/ui/onboarding/scan_qr_screen.dart';
 import 'package:qbola/ui/settings/personalize_screen.dart';
 import 'package:qbola/ui/shell/contact_identity_screen.dart';
 import 'package:qbola/ui/shell/contact_verification.dart';
@@ -59,9 +78,19 @@ class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
+  /// Muestra la flecha «ir al mensaje más reciente» cuando el usuario se aleja
+  /// del final de la conversación.
+  final ValueNotifier<bool> _showJumpToLatest = ValueNotifier<bool>(false);
+
+  /// Distancia al final (px) a partir de la cual se muestra la flecha.
+  static const double _jumpToLatestThreshold = 240;
+
   /// Búsqueda dentro de la conversación (menú ⋮ → Más → Buscar).
   final TextEditingController _search = TextEditingController();
   bool _searching = false;
+
+  /// Mensaje al que se está respondiendo (citado), o `null`.
+  ChatMessage? _replyTarget;
 
   // --- Mensajes de voz (P2.4): grabación push-to-talk ---
 
@@ -80,6 +109,31 @@ class _ChatScreenState extends State<ChatScreen> {
   Timer? _recordTicker;
   DateTime? _recordStartedAt;
 
+  /// Desplazamiento del dedo desde que empezó la grabación: hacia la izquierda
+  /// cancela, hacia arriba bloquea (gesto estilo WhatsApp).
+  Offset _recordDrag = Offset.zero;
+
+  /// `true` cuando el dedo se deslizó a la izquierda lo suficiente: al soltar
+  /// se **descarta** el audio en vez de enviarlo.
+  bool _recordCancelling = false;
+
+  /// `true` cuando el dedo se deslizó hacia arriba: la grabación queda
+  /// **bloqueada** y continúa sin mantener el botón pulsado.
+  bool _recordLocked = false;
+
+  /// El micrófono ya está concedido: se recuerda para no volver a esperar por
+  /// el permiso en cada grabación.
+  bool _micGranted = false;
+
+  /// Carpeta temporal, resuelta una sola vez (ahorra un viaje a la plataforma
+  /// por cada grabación).
+  String? _recordingDir;
+
+  /// Arranque del motor de grabación en curso: [_finishRecording] lo espera
+  /// antes de pararlo, para no cortarlo a medio encender. El resultado indica si
+  /// el micrófono llegó a encenderse.
+  Future<bool>? _recordStart;
+
   /// Mensajes ya presentes al abrir la pantalla: esos no se animan, solo los
   /// que llegan después (§5.7).
   late final int _initialMessageCount = widget.conversations
@@ -91,17 +145,77 @@ class _ChatScreenState extends State<ChatScreen> {
   /// para medir los MB de **este** chat en vez del total.
   ActiveChatController? _activeChat;
 
+  /// Códec de los contactos compartidos dentro del chat (`qbola:contact:…`).
+  final ContactCardCodec _contactCardCodec = ContactCardCodec();
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScrollChanged);
     // Al abrir la conversación, sus mensajes quedan leídos y el indicador de red
     // flotante pasa a medir esta conversación.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openConversation());
+  }
+
+  /// Prepara la conversación al abrirla: carga el historial completo, la marca
+  /// como leída, resuelve el avatar del contacto y **coloca la vista en el
+  /// último mensaje** (no en el principio).
+  Future<void> _openConversation() async {
+    if (!mounted) {
+      return;
+    }
+    // PE5: el historial completo se carga al abrir el chat (el arranque solo
+    // trae el último mensaje por conversación, para que la lista sea rápida).
+    await widget.conversations.ensureHistoryLoaded(_contact);
+    if (!mounted) {
+      return;
+    }
+    widget.conversations.markRead(widget.contact);
+    // FASE B: foto de perfil recibida del contacto (si la hay).
+    final OnboardingController? onboarding = widget.onboarding;
+    if (onboarding != null) {
+      unawaited(onboarding.profilePhoto.loadContactPhoto(_contact.id.value));
+    }
+    _activeChat?.value = _contact.id.value;
+    _jumpToLatest();
+  }
+
+  /// Salta al final de la conversación (lo último escrito) al abrirla.
+  ///
+  /// Con `ListView.builder` el `maxScrollExtent` es una **estimación** que crece
+  /// mientras se maquetan los mensajes, así que se salta en cada frame **mientras
+  /// el tope siga creciendo** (con un tope de intentos) hasta quedar pegado al
+  /// final. Con un número fijo de reintentos la vista se quedaba a mitad —o al
+  /// principio— de las conversaciones largas.
+  void _jumpToLatest([int attemptsLeft = 30, double lastExtent = -1]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        widget.conversations.markRead(widget.contact);
-        _activeChat?.value = _contact.id.value;
+      if (!mounted || !_scroll.hasClients) {
+        return;
+      }
+      final double extent = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo(extent);
+      if (extent > lastExtent && attemptsLeft > 0) {
+        _jumpToLatest(attemptsLeft - 1, extent);
+      } else {
+        _onScrollChanged();
       }
     });
+  }
+
+  /// Publica si hay que mostrar la flecha «ir al más reciente».
+  ///
+  /// Aparece cuando la vista se aleja del final (más de [_jumpToLatestThreshold])
+  /// y se oculta al volver abajo, para no tapar la conversación sin motivo.
+  void _onScrollChanged() {
+    if (!_scroll.hasClients) {
+      return;
+    }
+    final ScrollPosition position = _scroll.position;
+    final bool away =
+        position.maxScrollExtent - position.pixels > _jumpToLatestThreshold;
+    if (away != _showJumpToLatest.value) {
+      _showJumpToLatest.value = away;
+    }
   }
 
   @override
@@ -156,30 +270,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// Fondo de la conversación según el ajuste (Ajustes → Personalizar).
-  ///
-  /// `null` cuando no hay fondo: se deja el del tema.
-  Decoration? _chatBackgroundDecoration(SettingsController settings) {
-    final String? asset = settings.chatBackground.asset;
-    if (asset != null) {
-      return BoxDecoration(
-        image: DecorationImage(image: AssetImage(asset), fit: BoxFit.cover),
-      );
-    }
-    if (settings.chatBackground == ChatBackground.custom) {
-      final String path = settings.chatBackgroundPath;
-      if (path.isNotEmpty && File(path).existsSync()) {
-        return BoxDecoration(
-          image: DecorationImage(
-            image: FileImage(File(path)),
-            fit: BoxFit.cover,
-          ),
-        );
-      }
-    }
-    return null;
-  }
-
   @override
   void dispose() {
     // Al cerrar el chat, el indicador flotante vuelve a mostrar el total. Se
@@ -196,7 +286,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _recordTicker?.cancel();
     unawaited(_recorder.dispose());
     _input.dispose();
+    _scroll.removeListener(_onScrollChanged);
     _scroll.dispose();
+    _showJumpToLatest.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -211,8 +303,11 @@ class _ChatScreenState extends State<ChatScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Empieza a grabar un mensaje de voz (pide permiso de micrófono si hace
-  /// falta). El composer se sustituye por la barra de grabación.
+  /// Empieza a grabar un mensaje de voz.
+  ///
+  /// La **UI reacciona al instante** (la cápsula y el cronómetro arrancan con la
+  /// pulsación) y el motor de grabación se levanta en paralelo: esperar a que el
+  /// micrófono esté listo era lo que hacía parecer lenta la grabación.
   Future<void> _startRecording() async {
     if (_recording || _recordBusy) {
       return;
@@ -220,46 +315,142 @@ class _ChatScreenState extends State<ChatScreen> {
     if (identityStateOf(_contact) == IdentityVerificationState.changed) {
       return;
     }
-    setState(() => _recordBusy = true);
-    try {
-      if (!await _recorder.ensurePermission()) {
-        _showSnack(
-          'Qbolá necesita el micrófono para grabar mensajes de voz.',
-        );
+    // El permiso (solo la primera vez) es interactivo: se pide antes de pintar
+    // la grabación, porque no tendría sentido cronometrar mientras se responde.
+    if (!_micGranted) {
+      setState(() => _recordBusy = true);
+      bool granted = false;
+      try {
+        granted = await _recorder.ensurePermission();
+      } catch (_) {
+        granted = false;
+      }
+      if (!mounted) {
         return;
       }
-      final Directory dir = await getTemporaryDirectory();
+      setState(() => _recordBusy = false);
+      if (!granted) {
+        _showSnack('Qbolá necesita el micrófono para grabar mensajes de voz.');
+        return;
+      }
+      _micGranted = true;
+    }
+
+    setState(() {
+      _recording = true;
+      _recordElapsed = Duration.zero;
+      _recordDrag = Offset.zero;
+      _recordCancelling = false;
+      _recordLocked = false;
+    });
+    _recordStartedAt = DateTime.now();
+    _recordTicker?.cancel();
+    _recordTicker = Timer.periodic(const Duration(milliseconds: 200), (
+      Timer _,
+    ) {
+      final DateTime? start = _recordStartedAt;
+      if (start == null || !mounted) {
+        return;
+      }
+      final Duration elapsed = DateTime.now().difference(start);
+      setState(() => _recordElapsed = elapsed);
+      // Tope de duración inline (ver docs/p2-4-audio.md §2).
+      if (elapsed >= kMaxVoiceDuration) {
+        unawaited(_finishRecording(send: true));
+      }
+    });
+
+    _recordStart = _startRecorderEngine();
+    unawaited(_recordStart!.catchError((Object _) => false));
+  }
+
+  /// Levanta el motor de grabación: carpeta temporal (se resuelve una sola vez)
+  /// y arranque del micrófono. Devuelve `false` si no llegó a encenderse (y en
+  /// ese caso revierte la grabación en curso).
+  Future<bool> _startRecorderEngine() async {
+    try {
+      final String dir = _recordingDir ??= (await getTemporaryDirectory()).path;
       final String path =
-          '${dir.path}/qbola-voice-rec-'
+          '$dir/qbola-voice-rec-'
           '${DateTime.now().microsecondsSinceEpoch}.$kVoiceFileExtension';
       await _recorder.start(path);
-      _recordStartedAt = DateTime.now();
-      _recordTicker = Timer.periodic(const Duration(milliseconds: 200), (
-        Timer _,
-      ) {
-        final DateTime? start = _recordStartedAt;
-        if (start == null || !mounted) {
-          return;
-        }
-        final Duration elapsed = DateTime.now().difference(start);
-        setState(() => _recordElapsed = elapsed);
-        // Tope de duración inline (ver docs/p2-4-audio.md §2).
-        if (elapsed >= kMaxVoiceDuration) {
-          unawaited(_finishRecording(send: true));
-        }
-      });
-      if (mounted) {
-        setState(() => _recording = true);
-      } else {
-        _recording = true;
-      }
+      return true;
     } catch (_) {
-      _showSnack('No se pudo iniciar la grabación.');
-    } finally {
       if (mounted) {
-        setState(() => _recordBusy = false);
+        _showSnack('No se pudo iniciar la grabación.');
       }
+      _resetRecordingUi();
+      return false;
     }
+  }
+
+  /// Revierte la UI de grabación sin tocar el motor (falló al encenderse).
+  void _resetRecordingUi() {
+    _recordTicker?.cancel();
+    _recordTicker = null;
+    _recordStartedAt = null;
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _recording = false;
+      _recordBusy = false;
+      _recordElapsed = Duration.zero;
+      _recordDrag = Offset.zero;
+      _recordCancelling = false;
+      _recordLocked = false;
+    });
+  }
+
+  /// Actualiza el estado del gesto de grabación con el desplazamiento [delta]
+  /// desde el punto donde se pulsó.
+  void _updateRecordDrag(Offset delta) {
+    if (!_recording || _recordLocked) {
+      return;
+    }
+    setState(() {
+      _recordDrag = delta;
+      // Deslizar a la izquierda cancela (se puede volver atrás); deslizar hacia
+      // arriba bloquea: una vez bloqueado ya no se envía al soltar.
+      if (voiceRecordLocks(dy: delta.dy)) {
+        _recordLocked = true;
+        _recordCancelling = false;
+        return;
+      }
+      _recordCancelling = voiceRecordCancels(dx: delta.dx, locked: false);
+    });
+  }
+
+  /// El dedo se levantó: envía, descarta o sigue (si quedó bloqueada) según las
+  /// reglas del gesto.
+  void _releaseRecordGesture() {
+    if (!_recording) {
+      return;
+    }
+    switch (voiceRecordRelease(
+      locked: _recordLocked,
+      cancelling: _recordCancelling,
+      elapsed: _recordElapsed,
+    )) {
+      case VoiceRecordRelease.keep:
+        return;
+      case VoiceRecordRelease.send:
+        unawaited(_finishRecording(send: true));
+      case VoiceRecordRelease.discard:
+        final bool tooShort = !_recordCancelling;
+        unawaited(_finishRecording(send: false));
+        if (tooShort) {
+          _showSnack('Mantén pulsado para grabar un mensaje de voz.');
+        }
+    }
+  }
+
+  /// El gesto se interrumpió (cancelación del sistema): descarta el audio.
+  void _abortRecordGesture() {
+    if (!_recording || _recordLocked) {
+      return;
+    }
+    unawaited(_finishRecording(send: false));
   }
 
   /// Termina la grabación: [send] `true` la envía; `false` la descarta.
@@ -267,6 +458,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!_recording) {
       return;
     }
+    final Future<bool>? starting = _recordStart;
+    _recordStart = null;
     _recordTicker?.cancel();
     _recordTicker = null;
     _recordStartedAt = null;
@@ -274,7 +467,19 @@ class _ChatScreenState extends State<ChatScreen> {
       _recording = false;
       _recordBusy = true;
       _recordElapsed = Duration.zero;
+      _recordDrag = Offset.zero;
+      _recordCancelling = false;
+      _recordLocked = false;
     });
+
+    // Si el motor todavía se estaba encendiendo se espera: pararlo a medias
+    // dejaba el micrófono colgado. Si no llegó a encenderse, no hay qué parar.
+    if (starting != null) {
+      final bool ready = await starting.catchError((Object _) => false);
+      if (!ready || !mounted) {
+        return;
+      }
+    }
 
     String? path;
     try {
@@ -321,9 +526,77 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text.trim().isEmpty) {
       return;
     }
-    widget.conversations.sendText(_contact, text);
+    final String? replyToId = _replyTarget?.id;
+    widget.conversations.sendText(_contact, text, replyToId: replyToId);
     _input.clear();
+    if (replyToId != null) {
+      setState(() => _replyTarget = null);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+  }
+
+  /// Marca [message] como el mensaje al que se responde (deslizar a la derecha).
+  void _startReply(ChatMessage message) =>
+      setState(() => _replyTarget = message);
+
+  /// Cancela la cita en curso.
+  void _cancelReply() => setState(() => _replyTarget = null);
+
+  /// Limpia la cita y devuelve el `id` para incluirlo en el próximo envío.
+  String? _takeReplyId() {
+    final ChatMessage? target = _replyTarget;
+    if (target == null) {
+      return null;
+    }
+    setState(() => _replyTarget = null);
+    return target.id.isEmpty ? null : target.id;
+  }
+
+  /// Cita a mostrar sobre la burbuja [message], resolviendo el mensaje citado.
+  Widget? _quoteFor(ChatMessage message, List<ChatMessage> all) {
+    final String? id = message.replyToId;
+    if (id == null || id.isEmpty) {
+      return null;
+    }
+    ChatMessage? original;
+    for (final ChatMessage candidate in all) {
+      if (candidate.id == id) {
+        original = candidate;
+        break;
+      }
+    }
+    return ChatQuote(
+      author: original == null
+          ? _contact.alias.value
+          : (original.isOutgoing ? 'Tú' : _contact.alias.value),
+      text: _quoteSnippet(original),
+      outgoing: message.isOutgoing,
+    );
+  }
+
+  /// Fragmento legible del mensaje citado (texto o descripción del adjunto).
+  String _quoteSnippet(ChatMessage? message) {
+    if (message == null) {
+      return 'Mensaje original';
+    }
+    switch (message.contentType) {
+      case MessageContentType.text:
+      case MessageContentType.contact:
+        final String text = message.text.trim();
+        return text.isEmpty ? 'Mensaje' : text;
+      case MessageContentType.audio:
+        return '🎙️ Mensaje de voz';
+      case MessageContentType.image:
+        return '🖼️ Foto';
+      case MessageContentType.video:
+        return '🎬 Vídeo';
+      case MessageContentType.document:
+        return '📄 ${message.text.isEmpty ? 'Documento' : message.text}';
+      case MessageContentType.call:
+      case MessageContentType.receipt:
+      case MessageContentType.profilePhoto:
+        return 'Mensaje';
+    }
   }
 
   void _scrollToBottom() {
@@ -337,45 +610,409 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Future<void> _openAttachments() => showModalBottomSheet<void>(
-    context: context,
-    builder: (BuildContext sheetContext) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              QbolaSpacing.lg,
-              0,
-              QbolaSpacing.lg,
-              QbolaSpacing.sm,
-            ),
-            child: Text(
-              'Adjuntar',
-              style: Theme.of(sheetContext).textTheme.titleLarge,
-            ),
+  /// Abre el panel de adjuntos: cámara en vivo, galería con miniaturas reales
+  /// y barra de categorías, con efecto de perspectiva.
+  Future<void> _openAttachments() async {
+    // El teclado se cierra para que no compita con el panel.
+    FocusScope.of(context).unfocus();
+    // Con la identidad modificada no se envía nada hasta re-verificar (§7).
+    if (identityStateOf(_contact) == IdentityVerificationState.changed) {
+      return;
+    }
+    await showAttachmentPanel(
+      context,
+      onSend:
+          ({
+            required Uint8List bytes,
+            required String name,
+            required String mimeType,
+            MediaThumbnail? thumbnail,
+          }) => _sendAttachment(
+            bytes: bytes,
+            name: name,
+            mimeType: mimeType,
+            thumbnail: thumbnail,
           ),
-          for (final _AttachmentKind kind in _AttachmentKind.values)
-            QbolaSettingsTile(
-              icon: kind.icon,
-              title: kind.label,
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      '${kind.label} estará disponible próximamente.',
-                    ),
-                  ),
-                );
-              },
-            ),
-          const SizedBox(height: QbolaSpacing.sm),
-        ],
-      ),
-    ),
+      onPickDocument: () => unawaited(_pickDocument()),
+      onPickContact: () => unawaited(_pickContact()),
+      onScanQr: () => unawaited(_scanQr()),
+      onUseSystemCamera: () => unawaited(_pickCamera()),
+    );
+  }
+
+  /// Envía un **contacto** de Qbolá a la conversación (ficha con su identidad).
+  Future<void> _pickContact() async {
+    final List<Contact> contacts =
+        widget.onboarding?.contacts ?? const <Contact>[];
+    if (contacts.isEmpty) {
+      _showSnack('Todavía no tienes contactos que enviar.');
+      return;
+    }
+    final List<Contact>? picked = await showForwardPicker(
+      context,
+      contacts: contacts,
+      title: 'Enviar contacto',
+      actionLabel: 'Enviar',
+      icon: Icons.person_add_alt_1_outlined,
+      singleSelection: true,
+    );
+    if (picked == null || picked.isEmpty || !mounted) {
+      return;
+    }
+    await widget.conversations.sendContact(
+      _contact,
+      _shareContact(picked.first),
+      replyToId: _takeReplyId(),
+    );
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    }
+  }
+
+  /// Código del contacto elegido (`qbola:contact:…`): el receptor lo ve como una
+  /// tarjeta con el nombre y puede añadirlo con un toque.
+  String _shareContact(Contact contact) => _contactCardCodec.encode(
+    alias: contact.alias,
+    signingKey: contact.signingKey,
+    exchangeKey: contact.exchangeKey,
   );
+
+  /// `true` si el contacto compartido en [text] ya está en la lista local.
+  bool _isContactAdded(String text) {
+    final SharedContact? shared = _contactCardCodec.decodeOrNull(text);
+    if (shared == null) {
+      return false;
+    }
+    final List<Contact> contacts =
+        widget.onboarding?.contacts ?? const <Contact>[];
+    return contacts.any(
+      (Contact contact) => contact.signingKey == shared.signingKey,
+    );
+  }
+
+  /// Añade a la lista local el contacto compartido en [text].
+  Future<void> _addSharedContact(String text) async {
+    final SharedContact? shared = _contactCardCodec.decodeOrNull(text);
+    final OnboardingController? onboarding = widget.onboarding;
+    if (shared == null || onboarding == null) {
+      _showSnack('No se pudo añadir el contacto.');
+      return;
+    }
+    final bool added = await onboarding.addSharedContact(shared);
+    if (!mounted) {
+      return;
+    }
+    _showSnack(
+      added
+          ? 'Contacto añadido. Verifica su huella digital en persona.'
+          : (onboarding.errorMessage ?? 'Ese contacto ya está en tu lista.'),
+    );
+  }
+
+  /// Abre la conversación con el contacto compartido en [text].
+  ///
+  /// Si aún no está en la lista, se añade primero (queda pendiente de verificar
+  /// la huella en persona) y luego se abre el chat.
+  Future<void> _openSharedContactChat(String text) async {
+    final SharedContact? shared = _contactCardCodec.decodeOrNull(text);
+    final OnboardingController? onboarding = widget.onboarding;
+    if (shared == null || onboarding == null) {
+      _showSnack('No se pudo abrir el contacto.');
+      return;
+    }
+    Contact? contact = _contactForShared(shared);
+    if (contact == null) {
+      await onboarding.addSharedContact(shared);
+      contact = _contactForShared(shared);
+    }
+    if (contact == null || !mounted) {
+      _showSnack('No se pudo abrir el contacto.');
+      return;
+    }
+    final Contact target = contact;
+    await Navigator.of(context).push(
+      QbolaPageRoute<void>(
+        builder: (_) => ChatScreen(
+          contact: target,
+          conversations: widget.conversations,
+          onboarding: onboarding,
+        ),
+      ),
+    );
+  }
+
+  /// Contacto local que coincide con [shared], o `null` si no está en la lista.
+  Contact? _contactForShared(SharedContact shared) {
+    for (final Contact contact
+        in widget.onboarding?.contacts ?? const <Contact>[]) {
+      if (contact.signingKey == shared.signingKey) {
+        return contact;
+      }
+    }
+    return null;
+  }
+
+  /// Escanea un QR y envía su contenido a la conversación.
+  Future<void> _scanQr() async {
+    final QrScanResult? result = await Navigator.of(context).push<QrScanResult>(
+      MaterialPageRoute<QrScanResult>(builder: (_) => const ScanQrScreen()),
+    );
+    if (!mounted || result is! QrScanned) {
+      return;
+    }
+    await widget.conversations.sendText(
+      _contact,
+      result.text,
+      replyToId: _takeReplyId(),
+    );
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    }
+  }
+
+  /// Elige un documento cualquiera (PDF, ZIP, APK…) con el selector del sistema.
+  Future<void> _pickDocument() async {
+    try {
+      final PlatformFile? file = await FilePicker.pickFile(
+        dialogTitle: 'Elegir archivo',
+      );
+      if (file == null) {
+        return;
+      }
+      final String mime = mimeTypeForFile(file.name);
+      final Uint8List bytes = await file.readAsBytes();
+      await _sendAttachment(
+        bytes: bytes,
+        name: file.name,
+        mimeType: mime,
+        // Solo las imágenes llevan vista previa; el resto, tarjeta de archivo.
+        thumbnail: mime.startsWith('image/')
+            ? await buildThumbnail(bytes)
+            : null,
+      );
+    } catch (_) {
+      _showSnack('No se pudo seleccionar el archivo.');
+    }
+  }
+
+  /// Toma una foto con la cámara.
+  Future<void> _pickCamera() async {
+    try {
+      final XFile? photo = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+      );
+      if (photo == null) {
+        return;
+      }
+      final Uint8List bytes = await photo.readAsBytes();
+      await _sendAttachment(
+        bytes: bytes,
+        name: photo.name,
+        mimeType: photo.mimeType ?? mimeTypeForFile(photo.name),
+        thumbnail: await buildThumbnail(bytes),
+      );
+    } catch (_) {
+      _showSnack('No se pudo tomar la foto.');
+    }
+  }
+
+  /// Envía el adjunto elegido y avisa del resultado.
+  Future<void> _sendAttachment({
+    required Uint8List bytes,
+    required String name,
+    required String mimeType,
+    MediaThumbnail? thumbnail,
+  }) async {
+    final bool sent = await widget.conversations.sendFile(
+      _contact,
+      bytes: bytes,
+      name: name,
+      mimeType: mimeType,
+      thumbnail: thumbnail,
+      replyToId: _takeReplyId(),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (!sent) {
+      _showSnack(
+        widget.conversations.warning ?? 'No se pudo enviar el archivo.',
+      );
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+  }
+
+  /// Menú de acciones de un mensaje (mantener pulsado).
+  Future<void> _onMessageLongPress(ChatMessage message) async {
+    final bool isText =
+        message.contentType == MessageContentType.text ||
+        message.contentType == MessageContentType.contact;
+    final MessageAction? action = await showMessageActionSheet(
+      context,
+      canCopy: isText && message.text.trim().isNotEmpty,
+      canShare: true,
+    );
+    if (action == null || !mounted) {
+      return;
+    }
+    switch (action) {
+      case MessageAction.copy:
+        await Clipboard.setData(ClipboardData(text: message.text));
+        if (mounted) {
+          _showSnack('Texto copiado');
+        }
+      case MessageAction.share:
+        await _shareMessage(message);
+      case MessageAction.forward:
+        await _forwardMessage(message);
+    }
+  }
+
+  /// Comparte el mensaje por la hoja del sistema (a WhatsApp, correo, etc.).
+  Future<void> _shareMessage(ChatMessage message) async {
+    try {
+      switch (message.contentType) {
+        case MessageContentType.text:
+        case MessageContentType.contact:
+          await shareMessageText(message.text);
+        case MessageContentType.audio:
+          final Uint8List? bytes = await widget.conversations.readPayload(
+            message,
+          );
+          if (bytes == null) {
+            if (mounted) {
+              _showSnack('No se pudo preparar el audio.');
+            }
+            return;
+          }
+          await shareMessageFile(
+            name: 'nota-de-voz.m4a',
+            mimeType: kVoiceMimeType,
+            bytes: bytes,
+          );
+        case MessageContentType.image:
+        case MessageContentType.video:
+        case MessageContentType.document:
+          final Uint8List? bytes = await _attachmentBytes(message);
+          if (bytes == null) {
+            if (mounted) {
+              _showSnack('No se pudo preparar el archivo.');
+            }
+            return;
+          }
+          await shareMessageFile(
+            name: message.text.isEmpty ? 'archivo' : message.text,
+            mimeType: mimeTypeForFile(message.text),
+            bytes: bytes,
+          );
+        case MessageContentType.call:
+        case MessageContentType.receipt:
+        case MessageContentType.profilePhoto:
+          // Un mensaje de control (llamada/acuse/foto de perfil) no es un
+          // adjunto: no se comparte.
+          return;
+      }
+    } catch (_) {
+      if (mounted) {
+        _showSnack('No se pudo compartir.');
+      }
+    }
+  }
+
+  /// Reenvía el mensaje a uno o varios contactos de Qbolá.
+  Future<void> _forwardMessage(ChatMessage message) async {
+    if (identityStateOf(_contact) == IdentityVerificationState.changed) {
+      return;
+    }
+    final List<Contact> contacts =
+        widget.onboarding?.contacts ?? const <Contact>[];
+    if (contacts.isEmpty) {
+      _showSnack('Necesitas otro contacto para reenviar.');
+      return;
+    }
+    final List<Contact>? targets = await showForwardPicker(
+      context,
+      contacts: contacts,
+    );
+    if (targets == null || targets.isEmpty || !mounted) {
+      return;
+    }
+
+    // Prepara una sola vez los bytes del adjunto/audio (evita re-descargar).
+    Uint8List? payloadBytes;
+    switch (message.contentType) {
+      case MessageContentType.audio:
+        payloadBytes = await widget.conversations.readPayload(message);
+        if (payloadBytes == null) {
+          if (mounted) {
+            _showSnack('No se pudo preparar el audio.');
+          }
+          return;
+        }
+      case MessageContentType.image:
+      case MessageContentType.video:
+      case MessageContentType.document:
+        payloadBytes = await _attachmentBytes(message);
+        if (payloadBytes == null) {
+          if (mounted) {
+            _showSnack('No se pudo preparar el archivo.');
+          }
+          return;
+        }
+      case MessageContentType.text:
+      case MessageContentType.contact:
+      case MessageContentType.call:
+      case MessageContentType.receipt:
+      case MessageContentType.profilePhoto:
+        break;
+    }
+
+    for (final Contact target in targets) {
+      switch (message.contentType) {
+        case MessageContentType.text:
+        case MessageContentType.contact:
+          await widget.conversations.sendText(target, message.text);
+        case MessageContentType.audio:
+          await widget.conversations.sendAudio(target, payloadBytes!);
+        case MessageContentType.image:
+        case MessageContentType.video:
+        case MessageContentType.document:
+          await widget.conversations.sendFile(
+            target,
+            bytes: payloadBytes!,
+            name: message.text.isEmpty ? 'archivo' : message.text,
+            mimeType: mimeTypeForFile(message.text),
+          );
+        case MessageContentType.call:
+        case MessageContentType.receipt:
+        case MessageContentType.profilePhoto:
+          // Un mensaje de control (llamada/acuse/foto de perfil) no se reenvía.
+          return;
+      }
+    }
+    if (mounted) {
+      _showSnack(
+        targets.length == 1
+            ? 'Reenviado a ${targets.first.alias.value}'
+            : 'Reenviado a ${targets.length} contactos',
+      );
+    }
+  }
+
+  /// Bytes del adjunto: los de memoria si ya están, o descargándolos con aviso
+  /// de progreso.
+  Future<Uint8List?> _attachmentBytes(ChatMessage message) {
+    final Uint8List? cached = widget.conversations.cachedAttachment(message);
+    if (cached != null) {
+      return Future<Uint8List?>.value(cached);
+    }
+    return prepareFileBytes(
+      context,
+      load: (FileDownloadProgress? onProgress) =>
+          widget.conversations.loadAttachment(message, onProgress: onProgress),
+    );
+  }
 
   /// Abre el menú ⋮ de la conversación.
   Future<void> _openChatMenu() async {
@@ -550,7 +1187,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Abre la multimedia de la conversación.
   Future<void> _openMedia() => Navigator.of(context).push<void>(
-    QbolaPageRoute<void>(builder: (_) => ChatMediaScreen(contact: _contact)),
+    QbolaPageRoute<void>(
+      builder: (_) => ChatMediaScreen(
+        contact: _contact,
+        conversations: widget.conversations,
+      ),
+    ),
   );
 
   /// Abre el detalle del contacto.
@@ -596,10 +1238,20 @@ class _ChatScreenState extends State<ChatScreen> {
     return removed;
   }
 
-  /// Abre la pantalla de llamada.
-  Future<void> _openCall() => Navigator.of(context).push<void>(
-    QbolaPageRoute<void>(builder: (_) => CallScreen(contact: _contact)),
-  );
+  /// Abre la pantalla de llamada (voz 1:1, Fase 7.1).
+  Future<void> _openCall() async {
+    if (CallScope.controllerOf(context) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Las llamadas no están disponibles.')),
+      );
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      CallPageRoute<void>(
+        builder: (_) => CallScreen(contact: _contact, start: true),
+      ),
+    );
+  }
 
   /// Silencia o reactiva las notificaciones de esta conversación.
   Future<void> _toggleMute(SettingsController settings, bool muted) async {
@@ -760,113 +1412,272 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// Subtítulo del encabezado: aviso de identidad **modificada** o presencia.
+  ///
+  /// Ya no se muestra «Verificado» ni «Verificación pendiente». Si el contacto
+  /// no comparte su presencia (Ajuste «Estado en línea» → Nadie), no se dibuja
+  /// nada.
+  Widget _statusLine(
+    ThemeData theme,
+    QbolaColors qbola,
+    Contact contact,
+    bool identityChanged,
+  ) {
+    if (identityChanged) {
+      return _statusDot(theme, qbola.identityChanged, 'Identidad modificada');
+    }
+    final PresenceController? presence = PresenceScope.controllerOf(context);
+    if (presence == null) {
+      return const SizedBox.shrink();
+    }
+    return ListenableBuilder(
+      listenable: presence,
+      builder: (BuildContext context, Widget? _) {
+        if (presence.isOnline(contact)) {
+          return _statusDot(theme, qbola.online, 'En línea');
+        }
+        final DateTime? seen = presence.lastSeen(contact)?.toLocal();
+        if (seen == null) {
+          return const SizedBox.shrink();
+        }
+        return _statusDot(
+          theme,
+          theme.colorScheme.outline,
+          'Última vez ${_lastSeenLabel(seen)}',
+        );
+      },
+    );
+  }
+
+  /// Punto de color + texto del estado.
+  Widget _statusDot(ThemeData theme, Color color, String label) => Row(
+    children: <Widget>[
+      Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: QbolaSpacing.xs),
+      Text(label, style: theme.textTheme.labelSmall),
+    ],
+  );
+
+  /// Avatar del encabezado con un borde circular sutil que lo separa del fondo.
+  Widget _borderedAvatar(Widget avatar, ThemeData theme) => Container(
+    padding: const EdgeInsets.all(1.5),
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      border: Border.all(color: theme.colorScheme.outlineVariant),
+    ),
+    child: avatar,
+  );
+
+  /// Barra superior **flotante**: cápsula redondeada separada de los bordes,
+  /// con superficie translúcida y sombra suave. Sustituye al antiguo `AppBar`
+  /// manteniendo las mismas acciones y callbacks.
+  Widget _floatingNavBar(
+    ThemeData theme,
+    QbolaColors qbola,
+    Contact contact,
+    bool identityChanged,
+  ) {
+    final EdgeInsets safe = MediaQuery.paddingOf(context);
+    return QbolaFloatingBar(
+      // Margen exterior: respeta la barra de estado arriba y deja ver el fondo
+      // del chat a izquierda/derecha y por debajo.
+      margin: EdgeInsets.fromLTRB(
+        QbolaSpacing.md + safe.left,
+        safe.top + QbolaSpacing.sm,
+        QbolaSpacing.md + safe.right,
+        QbolaSpacing.sm,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: QbolaSpacing.xs),
+      child: Row(
+        children: <Widget>[
+          IconButton(
+            onPressed: _searching
+                ? _closeSearch
+                : () => Navigator.of(context).maybePop(),
+            tooltip: _searching ? 'Cerrar búsqueda' : 'Volver',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.arrow_back),
+          ),
+          Expanded(
+            child: _searching
+                ? _searchField(theme)
+                : InkWell(
+                    borderRadius: BorderRadius.circular(QbolaRadius.md),
+                    onTap: _openContact,
+                    child: Row(
+                      children: <Widget>[
+                        if (widget.onboarding == null)
+                          _borderedAvatar(
+                            QbolaAvatar(
+                              label: contact.alias.value,
+                              size: QbolaSizes.avatarSm,
+                            ),
+                            theme,
+                          )
+                        else
+                          // FASE B: con la foto de perfil recibida, si la hay.
+                          ListenableBuilder(
+                            listenable: widget.onboarding!.profilePhoto,
+                            builder: (BuildContext context, Widget? _) {
+                              final Uint8List? bytes = widget
+                                  .onboarding!
+                                  .profilePhoto
+                                  .contactPhoto(contact.id.value);
+                              return _borderedAvatar(
+                                QbolaAvatar(
+                                  label: contact.alias.value,
+                                  size: QbolaSizes.avatarSm,
+                                  image: bytes == null
+                                      ? null
+                                      : MemoryImage(bytes),
+                                ),
+                                theme,
+                              );
+                            },
+                          ),
+                        const SizedBox(width: QbolaSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                contact.alias.value,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: QbolaSpacing.hair),
+                              _statusLine(
+                                theme,
+                                qbola,
+                                contact,
+                                identityChanged,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          if (!_searching) ...<Widget>[
+            IconButton(
+              onPressed: _openCall,
+              tooltip: 'Llamar',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.call_outlined),
+            ),
+            IconButton(
+              onPressed: _openChatMenu,
+              tooltip: 'Más opciones',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.more_vert),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// `true` si [message] es una foto o un vídeo: los únicos medios que se
+  /// agrupan en un álbum (los documentos van sueltos).
+  bool _isMediaMessage(ChatMessage message) =>
+      message.contentType == MessageContentType.image ||
+      message.contentType == MessageContentType.video;
+
+  /// Ventana máxima entre dos medios consecutivos para considerarlos parte del
+  /// mismo envío. Un lote se sube en segundos; pasado este margen se separa.
+  static const Duration _albumWindow = Duration(seconds: 90);
+
+  /// `true` si [next] continúa el álbum que empieza en [prev].
+  bool _sameAlbum(ChatMessage prev, ChatMessage next) =>
+      _isMediaMessage(prev) &&
+      _isMediaMessage(next) &&
+      prev.isOutgoing == next.isOutgoing &&
+      next.sentAt.difference(prev.sentAt).abs() <= _albumWindow;
+
+  /// Grupo de medios que **empieza** en `timeline[index]`, o `null` si ese
+  /// mensaje no inicia una agrupación (es un medio suelto).
+  List<ChatMessage>? _albumFrom(List<Object> timeline, int index) {
+    final Object item = timeline[index];
+    if (item is! ChatMessage || !_isMediaMessage(item)) {
+      return null;
+    }
+    final List<ChatMessage> group = <ChatMessage>[item];
+    int cursor = index + 1;
+    while (cursor < timeline.length) {
+      final Object next = timeline[cursor];
+      if (next is ChatMessage && _sameAlbum(group.last, next)) {
+        group.add(next);
+        cursor++;
+      } else {
+        break;
+      }
+    }
+    return group.length >= 2 ? group : null;
+  }
+
+  /// `true` si `timeline[index]` es la **continuación** de un álbum ya dibujado
+  /// por su primer elemento: se omite para no repetir la cuadrícula.
+  bool _isAlbumContinuation(List<Object> timeline, int index) {
+    if (index == 0) {
+      return false;
+    }
+    final Object prev = timeline[index - 1];
+    final Object item = timeline[index];
+    return prev is ChatMessage && item is ChatMessage && _sameAlbum(prev, item);
+  }
+
+  /// Convierte un mensaje de medio en el elemento que pinta el álbum.
+  AlbumMedia _albumMedia(ChatMessage message) => AlbumMedia(
+    name: message.text.isEmpty ? 'Archivo' : message.text,
+    mimeType: mimeTypeForFile(message.text),
+    sizeBytes: message.fileSizeBytes ?? 0,
+    isVideo: message.contentType == MessageContentType.video,
+    loadBytes: (FileDownloadProgress? onProgress) =>
+        widget.conversations.loadAttachment(message, onProgress: onProgress),
+    thumbnailLoader: () => widget.conversations.thumbnailOf(message),
+  );
+
   Widget _buildChat(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final QbolaColors qbola = QbolaColors.of(context);
     final Contact contact = _contact;
-    final IdentityVerificationState identityState = identityStateOf(contact);
+    // «Verificado»/«Verificación pendiente» ya no se rotulan: solo se avisa si
+    // las claves del contacto CAMBIARON (aviso de seguridad).
     final bool identityChanged =
-        identityState == IdentityVerificationState.changed;
-    final Color statusColor = switch (identityState) {
-      IdentityVerificationState.verified => qbola.verified,
-      IdentityVerificationState.pending => qbola.pending,
-      IdentityVerificationState.changed => qbola.identityChanged,
-    };
-    final String statusLabel = switch (identityState) {
-      IdentityVerificationState.verified => 'Verificado',
-      IdentityVerificationState.pending => 'Verificación pendiente',
-      IdentityVerificationState.changed => 'Identidad modificada',
-    };
+        identityStateOf(contact) == IdentityVerificationState.changed;
 
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        leading: _searching
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                tooltip: 'Cerrar búsqueda',
-                onPressed: _closeSearch,
-              )
-            : null,
-        title: _searching
-            ? _searchField(theme)
-            : InkWell(
-                borderRadius: BorderRadius.circular(QbolaRadius.md),
-                onTap: _openContact,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: QbolaSpacing.xs,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      QbolaAvatar(
-                        label: contact.alias.value,
-                        size: QbolaSizes.avatarSm,
-                      ),
-                      const SizedBox(width: QbolaSpacing.md),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              contact.alias.value,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: QbolaSpacing.hair),
-                            Row(
-                              children: <Widget>[
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: statusColor,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: QbolaSpacing.xs),
-                                Text(
-                                  statusLabel,
-                                  style: theme.textTheme.labelSmall,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-        actions: _searching
-            ? null
-            : <Widget>[
-                IconButton(
-                  onPressed: _openCall,
-                  tooltip: 'Llamar',
-                  icon: const Icon(Icons.call_outlined),
-                ),
-                IconButton(
-                  onPressed: _openChatMenu,
-                  tooltip: 'Más opciones',
-                  icon: const Icon(Icons.more_vert),
-                ),
-              ],
-      ),
-      body: Column(
-        children: <Widget>[
-          Expanded(
-            child: DecoratedBox(
-              decoration:
-                  _chatBackgroundDecoration(SettingsScope.of(context)) ??
-                  const BoxDecoration(),
+      // El fondo de la conversación cubre **toda** la pantalla: el navbar y el
+      // compositor flotan sobre él con márgenes, esquinas redondeadas y sombra.
+      body: DecoratedBox(
+        decoration:
+            chatBackgroundDecoration(SettingsScope.of(context)) ??
+            const BoxDecoration(),
+        child: Column(
+          children: <Widget>[
+            AnnotatedRegion<SystemUiOverlayStyle>(
+              // Sin AppBar, el estilo de la barra de estado se aporta aquí:
+              // iconos oscuros en tema claro y claros en oscuro.
+              value: theme.brightness == Brightness.dark
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark,
+              child: _floatingNavBar(theme, qbola, contact, identityChanged),
+            ),
+            Expanded(
               child: ListenableBuilder(
-                listenable: widget.conversations,
+                listenable: Listenable.merge(<Listenable?>[
+                  widget.conversations,
+                  widget.onboarding?.callLog,
+                ]),
                 builder: (BuildContext context, Widget? _) {
-                  final ContactConversation conversation = widget
-                      .conversations
+                  final ContactConversation conversation = widget.conversations
                       .conversationWith(contact);
                   // Si llegan mensajes con el chat abierto, se dan por leídos.
                   if (conversation.unread > 0) {
@@ -876,8 +1687,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   }
                   final List<ChatMessage> all = conversation.messages;
                   final String query = _search.text.trim().toLowerCase();
-                  final List<ChatMessage> messages =
-                      _searching && query.isNotEmpty
+                  final bool filtering = _searching && query.isNotEmpty;
+                  final List<ChatMessage> messages = filtering
                       ? all
                             .where(
                               (ChatMessage message) =>
@@ -885,7 +1696,21 @@ class _ChatScreenState extends State<ChatScreen> {
                             )
                             .toList()
                       : all;
-                  if (messages.isEmpty) {
+                  // Bitácora de llamadas del contacto. Solo se intercala al
+                  // mostrar la conversación completa, no en una búsqueda.
+                  final List<CallLogEntry> calls = filtering
+                      ? const <CallLogEntry>[]
+                      : (widget.onboarding?.callLog.forContact(
+                              contact.id.value,
+                            ) ??
+                            const <CallLogEntry>[]);
+                  // Línea de tiempo: mensajes y llamadas ordenados por fecha.
+                  final List<Object> timeline = <Object>[...messages, ...calls]
+                    ..sort(
+                      (Object a, Object b) =>
+                          _timelineAt(a).compareTo(_timelineAt(b)),
+                    );
+                  if (timeline.isEmpty) {
                     if (_searching) {
                       return const QbolaEmptyState(
                         icon: Icons.search_off,
@@ -904,77 +1729,287 @@ class _ChatScreenState extends State<ChatScreen> {
                           'dispositivo.',
                     );
                   }
-                  return ListView.builder(
+                  // La lista se guarda en una variable para poder superponerle
+                  // la flecha «ir al más reciente» sin reindentar el resto.
+                  final Widget list = ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: QbolaSpacing.lg,
-                      vertical: QbolaSpacing.md,
+                      horizontal: QbolaChat.listPaddingH,
+                      vertical: QbolaChat.listPaddingV,
                     ),
-                    itemCount: messages.length,
+                    itemCount: timeline.length,
                     itemBuilder: (BuildContext context, int index) {
-                      final ChatMessage message = messages[index];
+                      // Continuación de un álbum ya dibujado: se omite para no
+                      // repetir la misma cuadrícula.
+                      if (_isAlbumContinuation(timeline, index)) {
+                        return const SizedBox.shrink();
+                      }
+                      final Object item = timeline[index];
+                      if (item is CallLogEntry) {
+                        return _CallLogLine(entry: item);
+                      }
+                      final ChatMessage message = item as ChatMessage;
+                      // Espaciado inteligente: los mensajes consecutivos del
+                      // mismo remitente se acercan; los de remitentes distintos
+                      // mantienen aire para distinguirse.
+                      final Object? next = index + 1 < timeline.length
+                          ? timeline[index + 1]
+                          : null;
+                      final bool sameSenderAsNext =
+                          next is ChatMessage &&
+                          next.isOutgoing == message.isOutgoing;
                       final ChatBubbleDirection direction = message.isOutgoing
                           ? ChatBubbleDirection.outgoing
                           : ChatBubbleDirection.incoming;
                       final Widget? receipt = message.isOutgoing
                           ? _receiptIcon(message.state, qbola)
                           : null;
-                      // Un mensaje de voz se reproduce desde su blob local
-                      // (P2.4); el resto son burbujas de texto.
-                      final Widget bubble =
-                          message.contentType == MessageContentType.audio
-                          ? AudioMessageBubble(
+                      // Cita (responder): resuelve el mensaje referenciado.
+                      final Widget? quote = _quoteFor(message, messages);
+                      // Avance de subida (0..1) si es un archivo propio que
+                      // todavía se está enviando; `null` en cualquier otro caso.
+                      final double? uploadProgress = message.isOutgoing
+                          ? widget.conversations.uploadProgressFor(message.id)
+                          : null;
+                      // Fotos/vídeos consecutivos del mismo remitente se
+                      // agrupan en un álbum (estilo Telegram/WhatsApp): una sola
+                      // cuadrícula en lugar de varias burbujas sueltas.
+                      final List<ChatMessage>? album = _albumFrom(
+                        timeline,
+                        index,
+                      );
+                      // El audio se reproduce desde su blob local (P2.4); los
+                      // adjuntos se descargan del relay de objetos; el resto
+                      // son burbujas de texto.
+                      final Widget bubble = album != null
+                          ? MediaAlbumBubble(
                               direction: direction,
-                              loadBytes: () =>
-                                  widget.conversations.readPayload(message),
-                              timestamp: _clockTime(message.sentAt),
-                              receipt: receipt,
+                              items: album
+                                  .map(_albumMedia)
+                                  .toList(growable: false),
+                              timestamp: _clockTime(album.last.sentAt),
+                              receipt: message.isOutgoing
+                                  ? _receiptIcon(album.last.state, qbola)
+                                  : null,
+                              quote: quote,
                             )
-                          : ChatBubble(
-                              message: message.text,
-                              direction: direction,
-                              timestamp: _clockTime(message.sentAt),
-                              receipt: receipt,
-                            );
+                          : switch (message.contentType) {
+                              MessageContentType.audio => AudioMessageBubble(
+                                direction: direction,
+                                loadBytes: () =>
+                                    widget.conversations.readPayload(message),
+                                timestamp: _clockTime(message.sentAt),
+                                receipt: receipt,
+                              ),
+                              MessageContentType.image ||
+                              MessageContentType.video ||
+                              MessageContentType.document => FileMessageBubble(
+                                direction: direction,
+                                contentType: message.contentType,
+                                name: message.text.isEmpty
+                                    ? 'Archivo'
+                                    : message.text,
+                                mimeType: mimeTypeForFile(message.text),
+                                sizeBytes: message.fileSizeBytes ?? 0,
+                                autoDownload: widget.conversations
+                                    .shouldAutoDownloadAttachment(message),
+                                uploading: uploadProgress != null,
+                                uploadProgress: uploadProgress,
+                                // Forma real del medio (si ya se conoce): reserva el
+                                // hueco y evita saltos al hacer scroll.
+                                aspect: widget.conversations.aspectOf(message),
+                                thumbnailLoader:
+                                    message.contentType ==
+                                        MessageContentType.document
+                                    ? null
+                                    : () => widget.conversations.thumbnailOf(
+                                        message,
+                                      ),
+                                loadBytes: (FileDownloadProgress? onProgress) =>
+                                    widget.conversations.loadAttachment(
+                                      message,
+                                      onProgress: onProgress,
+                                    ),
+                                timestamp: _clockTime(message.sentAt),
+                                receipt: receipt,
+                                quote: quote,
+                              ),
+                              MessageContentType.text => ChatBubble(
+                                message: message.text,
+                                direction: direction,
+                                timestamp: _clockTime(message.sentAt),
+                                receipt: receipt,
+                                quote: quote,
+                              ),
+                              MessageContentType.contact =>
+                                ContactMessageBubble(
+                                  direction: direction,
+                                  text: message.text,
+                                  timestamp: _clockTime(message.sentAt),
+                                  receipt: receipt,
+                                  quote: quote,
+                                  alreadyAdded: _isContactAdded(message.text),
+                                  onAdd: () => unawaited(
+                                    _addSharedContact(message.text),
+                                  ),
+                                  onMessage: () => unawaited(
+                                    _openSharedContactChat(message.text),
+                                  ),
+                                ),
+                              // Los mensajes de control (despertar de llamada y acuse
+                              // de entrega/lectura) y la foto de perfil no se dibujan.
+                              MessageContentType.call ||
+                              MessageContentType.receipt ||
+                              MessageContentType.profilePhoto =>
+                                const SizedBox.shrink(),
+                            };
+                      // Las acciones (citar, mantener pulsado) recaen en el
+                      // primer elemento del álbum; en un mensaje normal, en él
+                      // mismo.
+                      final ChatMessage actionTarget = album?.first ?? message;
                       return _AppearingBubble(
                         animate: !_searching && index >= _initialMessageCount,
                         child: Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: QbolaSpacing.sm,
+                          padding: EdgeInsets.only(
+                            bottom: sameSenderAsNext
+                                ? QbolaChat.spacingSameSender
+                                : QbolaChat.spacingOtherSender,
                           ),
-                          child: bubble,
+                          // Deslizar hacia la derecha cita el mensaje (responder).
+                          child: Dismissible(
+                            key: ValueKey<String>(
+                              actionTarget.id.isEmpty
+                                  ? 'msg-$index'
+                                  : actionTarget.id,
+                            ),
+                            direction: DismissDirection.startToEnd,
+                            dismissThresholds: const <DismissDirection, double>{
+                              DismissDirection.startToEnd: 0.2,
+                            },
+                            background: const _ReplySwipeBackground(),
+                            confirmDismiss: (DismissDirection _) async {
+                              _startReply(actionTarget);
+                              return false;
+                            },
+                            // Mantener pulsado abre las acciones del mensaje
+                            // (copiar, compartir, reenviar).
+                            child: GestureDetector(
+                              onLongPress: () =>
+                                  unawaited(_onMessageLongPress(actionTarget)),
+                              child: bubble,
+                            ),
+                          ),
                         ),
                       );
                     },
                   );
+                  return Stack(
+                    children: <Widget>[
+                      Positioned.fill(child: list),
+                      // Flecha «ir al mensaje más reciente»: solo aparece cuando
+                      // el usuario ha subido en la conversación.
+                      Positioned(
+                        right: QbolaChat.listPaddingH,
+                        bottom: 12,
+                        child: _JumpToLatestButton(
+                          visible: _showJumpToLatest,
+                          onTap: _scrollToBottom,
+                        ),
+                      ),
+                    ],
+                  );
                 },
               ),
             ),
-          ),
-          if (identityChanged)
-            _IdentityChangedBar(
-              onReverify: widget.onboarding == null ? null : _onReverify,
-            )
-          else if (contact.status == ContactStatus.pending)
-            _MessageRequestBar(
-              onAccept: widget.onboarding == null ? null : _onAcceptRequest,
-              onBlock: widget.onboarding == null ? null : _onBlockRequest,
-            )
-          else if (_recording)
-            _RecordingBar(
-              elapsed: _recordElapsed,
-              onCancel: () => unawaited(_finishRecording(send: false)),
-              onSend: () => unawaited(_finishRecording(send: true)),
-            )
-          else
-            _Composer(
-              controller: _input,
-              onSend: _send,
-              onAttach: _openAttachments,
-              onRecord: _recordBusy ? null : _startRecording,
-            ),
-        ],
+            if (identityChanged)
+              _IdentityChangedBar(
+                onReverify: widget.onboarding == null ? null : _onReverify,
+              )
+            else if (contact.status == ContactStatus.pending)
+              _MessageRequestBar(
+                onAccept: widget.onboarding == null ? null : _onAcceptRequest,
+                onBlock: widget.onboarding == null ? null : _onBlockRequest,
+              )
+            else
+              ChatComposer(
+                controller: _input,
+                onSend: _send,
+                onAttach: _openAttachments,
+                onRecordStart: _recordBusy || _recording
+                    ? null
+                    : _startRecording,
+                recording: _recording,
+                recordLocked: _recordLocked,
+                recordCancelling: _recordCancelling,
+                recordElapsed: _recordElapsed,
+                recordDrag: _recordDrag,
+                onRecordDrag: _updateRecordDrag,
+                onRecordRelease: _releaseRecordGesture,
+                onRecordAbort: _abortRecordGesture,
+                onRecordCancel: () => unawaited(_finishRecording(send: false)),
+                onRecordSend: () => unawaited(_finishRecording(send: true)),
+                replyAuthor: _replyTarget == null
+                    ? null
+                    : (_replyTarget!.isOutgoing ? 'Tú' : _contact.alias.value),
+                replySnippet: _replyTarget == null
+                    ? null
+                    : _quoteSnippet(_replyTarget),
+                onCancelReply: _cancelReply,
+              ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Flecha flotante «ir al mensaje más reciente» del chat.
+///
+/// Aparece cuando el usuario ha subido en la conversación y, con un toque, baja
+/// al final. La visibilidad la decide `_ChatScreenState._onScrollChanged`.
+class _JumpToLatestButton extends StatelessWidget {
+  const _JumpToLatestButton({required this.visible, required this.onTap});
+
+  final ValueNotifier<bool> visible;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<bool>(
+      valueListenable: visible,
+      builder: (BuildContext context, bool show, Widget? _) {
+        return IgnorePointer(
+          ignoring: !show,
+          child: AnimatedSlide(
+            duration: QbolaDurations.fast,
+            curve: QbolaCurves.standard,
+            offset: show ? Offset.zero : const Offset(0, 0.5),
+            child: AnimatedOpacity(
+              duration: QbolaDurations.fast,
+              opacity: show ? 1 : 0,
+              child: Material(
+                color: scheme.surfaceContainerHighest,
+                elevation: 3,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap,
+                  customBorder: const CircleBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 24,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1162,201 +2197,639 @@ class _MessageRequestBar extends StatelessWidget {
   }
 }
 
-/// Barra de composición: adjuntar · texto · enviar/grabar.
-class _Composer extends StatelessWidget {
-  const _Composer({
+/// Barra de composición: emojis · texto · adjuntar · enviar/grabar.
+///
+/// Compacta y en forma de cápsula; el panel de emojis sustituye al teclado.
+///
+/// Pública para poder probar su disposición (el desborde de la cápsula de
+/// grabación) sin montar toda la pantalla, igual que `CallSlideControl`.
+class ChatComposer extends StatefulWidget {
+  const ChatComposer({
+    super.key,
     required this.controller,
     required this.onSend,
     required this.onAttach,
-    this.onRecord,
+    this.onRecordStart,
+    this.recording = false,
+    this.recordLocked = false,
+    this.recordCancelling = false,
+    this.recordElapsed = Duration.zero,
+    this.recordDrag = Offset.zero,
+    this.onRecordDrag,
+    this.onRecordRelease,
+    this.onRecordAbort,
+    this.onRecordCancel,
+    this.onRecordSend,
+    this.replyAuthor,
+    this.replySnippet,
+    this.onCancelReply,
   });
 
   final TextEditingController controller;
   final VoidCallback onSend;
   final VoidCallback onAttach;
 
-  /// Inicia la grabación de un mensaje de voz; `null` desactiva el micrófono.
-  final VoidCallback? onRecord;
+  /// Empieza a grabar al **pulsar** el micrófono (el gesto decide el resto).
+  /// `null` desactiva el micrófono.
+  final VoidCallback? onRecordStart;
+
+  /// `true` mientras se graba: la cápsula muestra el tiempo y las pistas del
+  /// gesto en lugar del campo de escritura.
+  final bool recording;
+
+  /// La grabación quedó **bloqueada** (se deslizó hacia arriba): continúa sin
+  /// mantener pulsado y se cierra con los botones.
+  final bool recordLocked;
+
+  /// El dedo se deslizó a la izquierda: al soltar se descarta.
+  final bool recordCancelling;
+
+  /// Tiempo transcurrido de la grabación en curso.
+  final Duration recordElapsed;
+
+  /// Desplazamiento del dedo desde el inicio de la grabación.
+  final Offset recordDrag;
+
+  /// Actualiza el desplazamiento del gesto de grabación.
+  final ValueChanged<Offset>? onRecordDrag;
+
+  /// El dedo se levantó (enviar o descartar, según el gesto).
+  final VoidCallback? onRecordRelease;
+
+  /// El gesto se interrumpió (descartar).
+  final VoidCallback? onRecordAbort;
+
+  /// Descarta la grabación (estado bloqueado).
+  final VoidCallback? onRecordCancel;
+
+  /// Envía la grabación (estado bloqueado).
+  final VoidCallback? onRecordSend;
+
+  /// Autor del mensaje citado, o `null` si no se está respondiendo.
+  final String? replyAuthor;
+
+  /// Fragmento del mensaje citado.
+  final String? replySnippet;
+
+  /// Cancela la cita en curso.
+  final VoidCallback? onCancelReply;
+
+  @override
+  State<ChatComposer> createState() => _ChatComposerState();
+}
+
+class _ChatComposerState extends State<ChatComposer> {
+  /// Foco del campo de escritura (cierra el panel de emojis al recuperarlo).
+  final FocusNode _focus = FocusNode();
+
+  /// `true` mientras el panel de emojis ocupa el lugar del teclado.
+  bool _emojiOpen = false;
+
+  /// Punto donde se pulsó el micrófono: origen para medir el gesto de
+  /// grabación (cancelar deslizando a la izquierda, bloquear hacia arriba).
+  Offset? _recordPointerStart;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChange);
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChange);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    // Al recuperar el foco el campo, el panel de emojis se cierra.
+    if (_focus.hasFocus && _emojiOpen) {
+      setState(() => _emojiOpen = false);
+    }
+  }
+
+  /// Abre/cierra el panel de emojis (oculta el teclado al abrirlo).
+  void _toggleEmoji() {
+    setState(() => _emojiOpen = !_emojiOpen);
+    if (_emojiOpen) {
+      _focus.unfocus();
+    }
+  }
+
+  /// Inserta [emoji] en la posición del cursor del campo de escritura.
+  void _insertEmoji(String emoji) {
+    final TextEditingController c = widget.controller;
+    final TextEditingValue value = c.value;
+    final TextSelection selection = value.selection;
+    final bool valid = selection.isValid;
+    final int start = valid ? selection.start : value.text.length;
+    final int end = valid ? selection.end : value.text.length;
+    final String text = value.text.replaceRange(start, end, emoji);
+    c.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  /// Formatea la duración de la grabación como `m:ss`.
+  String _recordTime(Duration elapsed) {
+    final int seconds = elapsed.inSeconds;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// Contenido de la cápsula **mientras se graba**: punto rojo, tiempo y las
+  /// pistas del gesto (deslizar para cancelar / hacia arriba para bloquear).
+  /// Bloqueada, muestra el botón de descartar y deja el envío al botón derecho.
+  Widget _recordingCapsule(ColorScheme scheme) {
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final double shift = widget.recordDrag.dx.clamp(-140.0, 0.0);
+    final bool willCancel = widget.recordCancelling;
+
+    return Row(
+      children: <Widget>[
+        if (widget.recordLocked)
+          IconButton(
+            onPressed: widget.onRecordCancel,
+            tooltip: 'Descartar el audio',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.delete_outline),
+          )
+        else
+          const SizedBox(width: QbolaSpacing.sm),
+        Container(
+          width: 10,
+          height: 10,
+          decoration: const BoxDecoration(
+            color: Color(0xFFE53935),
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: QbolaSpacing.sm),
+        Text(_recordTime(widget.recordElapsed), style: textTheme.titleSmall),
+        const SizedBox(width: QbolaSpacing.xs),
+        Expanded(
+          child: widget.recordLocked
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: Transform.translate(
+                    offset: Offset(shift, 0),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          willCancel
+                              ? Icons.delete_outline
+                              : Icons.chevron_left,
+                          size: 16,
+                          color: willCancel
+                              ? scheme.error
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 2),
+                        Flexible(
+                          child: Text(
+                            willCancel
+                                ? 'Suelta para cancelar'
+                                : 'Desliza para cancelar',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: willCancel
+                                  ? scheme.error
+                                  : scheme.onSurfaceVariant,
+                              fontWeight: willCancel ? FontWeight.w700 : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+        if (!widget.recordLocked)
+          const Padding(
+            padding: EdgeInsets.only(right: QbolaSpacing.sm),
+            child: Icon(Icons.lock_outline, size: 16),
+          ),
+      ],
+    );
+  }
+
+  /// Botón de acción del compositor con el **gesto de grabación**:
+  /// pulsar para grabar, soltar para enviar, deslizar a la izquierda para
+  /// cancelar y hacia arriba para bloquear.
+  ///
+  /// El `Listener` envuelve **siempre** al botón (también en modo "Enviar")
+  /// porque el puntero se enruta al pulsar: si el widget cambiara de forma a
+  /// mitad del gesto, dejaría de recibir los movimientos.
+  Widget _actionButton({required ColorScheme scheme, required bool hasText}) {
+    return Listener(
+      onPointerDown: (PointerDownEvent event) {
+        if (widget.recording || hasText || widget.onRecordStart == null) {
+          return;
+        }
+        _recordPointerStart = event.position;
+        widget.onRecordStart!();
+      },
+      onPointerMove: (PointerMoveEvent event) {
+        final Offset? start = _recordPointerStart;
+        if (!widget.recording || start == null) {
+          return;
+        }
+        widget.onRecordDrag?.call(event.position - start);
+      },
+      onPointerUp: (PointerUpEvent _) {
+        _recordPointerStart = null;
+        if (widget.recording) {
+          widget.onRecordRelease?.call();
+        }
+      },
+      onPointerCancel: (PointerCancelEvent _) {
+        _recordPointerStart = null;
+        if (widget.recording) {
+          widget.onRecordAbort?.call();
+        }
+      },
+      child: widget.recording && !widget.recordLocked
+          ? _RoundAction(
+              icon: Icons.mic,
+              tooltip: 'Grabando: desliza para cancelar o bloquear',
+              // Sin acción: el gesto manda; se mantiene pulsable para no
+              // mostrarlo deshabilitado mientras graba.
+              onPressed: () {},
+              background: const Color(0xFFE53935),
+              foreground: Colors.white,
+            )
+          : _RoundAction(
+              icon: widget.recording || hasText ? Icons.send : Icons.mic,
+              tooltip: widget.recording
+                  ? 'Enviar el audio'
+                  : (hasText ? 'Enviar' : 'Grabar audio'),
+              onPressed: widget.recording
+                  ? widget.onRecordSend
+                  : (hasText ? widget.onSend : widget.onRecordStart),
+            ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool sendOnEnter = SettingsScope.of(context).sendOnEnter;
-    final OutlineInputBorder pill = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(QbolaRadius.pill),
-      borderSide: BorderSide.none,
-    );
+    final EdgeInsets safe = MediaQuery.paddingOf(context);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(
-          top: BorderSide(
-            color: scheme.outlineVariant,
-            width: QbolaSizes.hairline,
-          ),
-        ),
+    // Flotante: la cápsula se separa de los bordes y deja ver el fondo del chat
+    // alrededor. Con el teclado abierto `safe.bottom` es 0, así que el margen
+    // inferior no se duplica.
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        QbolaSpacing.md + safe.left,
+        QbolaSpacing.xs,
+        QbolaSpacing.md + safe.right,
+        safe.bottom + QbolaSpacing.sm,
       ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(QbolaSpacing.sm),
-          child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (widget.replyAuthor != null) _buildReplyBar(context, scheme),
+          if (_emojiOpen) _buildEmojiPanel(scheme),
+          Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: <Widget>[
-              IconButton(
-                onPressed: onAttach,
-                tooltip: 'Adjuntar',
-                icon: const Icon(Icons.add_circle_outline),
-              ),
               Expanded(
-                child: TextField(
-                  controller: controller,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: sendOnEnter
-                      ? TextInputAction.send
-                      : TextInputAction.newline,
-                  textCapitalization: TextCapitalization.sentences,
-                  onSubmitted: sendOnEnter ? (_) => onSend() : null,
-                  decoration: InputDecoration(
-                    hintText: 'Escribe un mensaje…',
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: QbolaSpacing.lg,
-                      vertical: QbolaSpacing.md,
-                    ),
-                    border: pill,
-                    enabledBorder: pill,
-                    focusedBorder: pill,
+                // Cápsula: emoji · texto · adjuntar.
+                child: QbolaFloatingBar(
+                  color: scheme.surfaceContainerHigh,
+                  radius: QbolaRadius.pill,
+                  border: false,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: QbolaSpacing.hair,
+                  ),
+                  // El input se queda **montado y con su tamaño** mientras se
+                  // graba: la grabación entra deslizándose por encima en vez de
+                  // reemplazarlo, así el ancho de la cápsula no cambia.
+                  child: Stack(
+                    children: <Widget>[
+                      IgnorePointer(
+                        ignoring: widget.recording,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: <Widget>[
+                            _CapsuleIcon(
+                              icon: Icons.emoji_emotions_outlined,
+                              tooltip: 'Emojis',
+                              onPressed: _toggleEmoji,
+                              color: _emojiOpen ? scheme.primary : null,
+                            ),
+                            Expanded(
+                              child: TextField(
+                                controller: widget.controller,
+                                focusNode: _focus,
+                                minLines: 1,
+                                maxLines: 4,
+                                textInputAction: sendOnEnter
+                                    ? TextInputAction.send
+                                    : TextInputAction.newline,
+                                textCapitalization:
+                                    TextCapitalization.sentences,
+                                onSubmitted: sendOnEnter
+                                    ? (_) => widget.onSend()
+                                    : null,
+                                style: Theme.of(
+                                  context,
+                                ).textTheme.bodyMedium?.copyWith(height: 1.3),
+                                decoration: const InputDecoration(
+                                  hintText: 'Escribe un mensaje…',
+                                  isDense: true,
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  contentPadding: EdgeInsets.symmetric(
+                                    vertical: QbolaSpacing.sm,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            _CapsuleIcon(
+                              icon: Icons.attach_file,
+                              tooltip: 'Adjuntar',
+                              onPressed: widget.onAttach,
+                            ),
+                          ],
+                        ),
+                      ),
+                      // La grabación entra desde el botón (derecha) y cubre el
+                      // input mientras dura.
+                      //
+                      // El `ClipRRect` es imprescindible: el `Stack` **no**
+                      // recorta (no hay desborde de layout), así que la cápsula
+                      // oculta —desplazada a la derecha— se dibujaba fuera del
+                      // input, asomando alrededor del botón de grabar.
+                      Positioned.fill(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(QbolaRadius.pill),
+                          child: AnimatedSlide(
+                            offset: widget.recording
+                                ? Offset.zero
+                                : const Offset(1, 0),
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: IgnorePointer(
+                              ignoring: !widget.recording,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: scheme.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(
+                                    QbolaRadius.pill,
+                                  ),
+                                ),
+                                child: _recordingCapsule(scheme),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
               const SizedBox(width: QbolaSpacing.sm),
-              // Con texto: enviar. Vacío: grabar un mensaje de voz (P2.4).
+              // Con texto: enviar. Vacío: grabar un mensaje de voz (P2.4). El
+              // **gesto** del micrófono decide luego si se envía, se cancela o
+              // se bloquea.
               ValueListenableBuilder<TextEditingValue>(
-                valueListenable: controller,
-                builder: (BuildContext context, TextEditingValue value, _) {
-                  final bool hasText = value.text.trim().isNotEmpty;
-                  return IconButton.filled(
-                    onPressed: hasText ? onSend : onRecord,
-                    tooltip: hasText ? 'Enviar' : 'Grabar audio',
-                    style: IconButton.styleFrom(
-                      backgroundColor: scheme.primary,
-                      foregroundColor: scheme.onPrimary,
+                valueListenable: widget.controller,
+                builder: (BuildContext context, TextEditingValue value, _) =>
+                    _actionButton(
+                      scheme: scheme,
+                      hasText: value.text.trim().isNotEmpty,
                     ),
-                    icon: Icon(hasText ? Icons.send : Icons.mic),
-                  );
-                },
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Panel de emojis que ocupa el lugar del teclado (compacto, sin dependencias).
+  Widget _buildEmojiPanel(ColorScheme scheme) {
+    return Container(
+      height: QbolaChat.emojiPanelHeight,
+      margin: const EdgeInsets.only(
+        top: QbolaSpacing.sm,
+        bottom: QbolaSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(QbolaRadius.lg),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: GridView.builder(
+        padding: const EdgeInsets.all(QbolaSpacing.sm),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 8,
         ),
+        itemCount: _kEmojis.length,
+        itemBuilder: (BuildContext context, int index) {
+          final String emoji = _kEmojis[index];
+          return InkWell(
+            borderRadius: BorderRadius.circular(QbolaRadius.sm),
+            onTap: () => _insertEmoji(emoji),
+            child: Center(
+              child: Text(emoji, style: const TextStyle(fontSize: 24)),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Barra de cita mostrada sobre el compositor mientras se responde.
+  Widget _buildReplyBar(BuildContext context, ColorScheme scheme) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: QbolaSpacing.hair),
+      padding: const EdgeInsets.symmetric(
+        horizontal: QbolaSpacing.md,
+        vertical: QbolaSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(QbolaRadius.sm),
+        border: Border(left: BorderSide(color: scheme.primary, width: 3)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  widget.replyAuthor ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  widget.replySnippet ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: widget.onCancelReply,
+            tooltip: 'Cancelar respuesta',
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Barra que sustituye al composer mientras se graba un mensaje de voz (P2.4):
-/// punto rojo, tiempo transcurrido, descartar y enviar.
-class _RecordingBar extends StatelessWidget {
-  const _RecordingBar({
-    required this.elapsed,
-    required this.onCancel,
-    required this.onSend,
+/// Icono compacto dentro de la cápsula del compositor (emoji, adjuntar).
+class _CapsuleIcon extends StatelessWidget {
+  const _CapsuleIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.color,
   });
 
-  /// Tiempo transcurrido de la grabación.
-  final Duration elapsed;
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final Color? color;
 
-  /// Descarta la grabación en curso.
-  final VoidCallback onCancel;
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      iconSize: 20,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
+      icon: Icon(icon),
+    );
+  }
+}
 
-  /// Detiene la grabación y envía el mensaje de voz.
-  final VoidCallback onSend;
+/// Botón circular de acción del compositor (enviar/grabar), en morado de marca.
+class _RoundAction extends StatelessWidget {
+  const _RoundAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.background,
+    this.foreground,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  /// Color del botón; por defecto el primario del tema (se usa el rojo de
+  /// grabación cuando el micrófono está activo).
+  final Color? background;
+  final Color? foreground;
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final TextTheme textTheme = Theme.of(context).textTheme;
-    final int seconds = elapsed.inSeconds;
-    final String time =
-        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(
-          top: BorderSide(
-            color: scheme.outlineVariant,
-            width: QbolaSizes.hairline,
-          ),
+    return SizedBox(
+      width: QbolaChat.composerActionSize,
+      height: QbolaChat.composerActionSize,
+      child: IconButton.filled(
+        onPressed: onPressed,
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          backgroundColor: background ?? scheme.primary,
+          foregroundColor: foreground ?? scheme.onPrimary,
+          shape: const CircleBorder(),
+          minimumSize: const Size.square(QbolaChat.composerActionSize),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          elevation: 2,
+          shadowColor: scheme.shadow.withValues(alpha: 0.3),
         ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(QbolaSpacing.sm),
-          child: Row(
-            children: <Widget>[
-              IconButton(
-                onPressed: onCancel,
-                tooltip: 'Descartar',
-                icon: const Icon(Icons.delete_outline),
-              ),
-              const SizedBox(width: QbolaSpacing.xs),
-              Container(
-                width: 10,
-                height: 10,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE53935),
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: QbolaSpacing.sm),
-              Expanded(
-                child: Text(
-                  'Grabando… $time',
-                  style: textTheme.titleSmall,
-                ),
-              ),
-              Text(
-                'máx ${kMaxVoiceDuration.inSeconds} s',
-                style: textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(width: QbolaSpacing.sm),
-              IconButton.filled(
-                onPressed: onSend,
-                tooltip: 'Enviar',
-                style: IconButton.styleFrom(
-                  backgroundColor: scheme.primary,
-                  foregroundColor: scheme.onPrimary,
-                ),
-                icon: const Icon(Icons.send),
-              ),
-            ],
-          ),
-        ),
+        icon: Icon(icon),
       ),
     );
   }
 }
 
-/// Tipos de adjunto ofrecidos por el composer.
-enum _AttachmentKind {
-  camera(Icons.camera_alt_outlined, 'Cámara'),
-  gallery(Icons.photo_library_outlined, 'Galería'),
-  document(Icons.description_outlined, 'Documento'),
-  contact(Icons.person_outline, 'Contacto'),
-  qr(Icons.qr_code_scanner, 'Escanear QR');
-
-  const _AttachmentKind(this.icon, this.label);
-
-  final IconData icon;
-  final String label;
-}
+/// Emojis ofrecidos por el panel del compositor (curado, sin dependencias).
+const List<String> _kEmojis = <String>[
+  '😀',
+  '😃',
+  '😄',
+  '😁',
+  '😆',
+  '😅',
+  '😂',
+  '🤣',
+  '😊',
+  '😇',
+  '🙂',
+  '🙃',
+  '😉',
+  '😌',
+  '😍',
+  '🥰',
+  '😘',
+  '😗',
+  '😜',
+  '🤪',
+  '🤗',
+  '🤔',
+  '🤨',
+  '😐',
+  '😴',
+  '😪',
+  '😢',
+  '😭',
+  '😤',
+  '😠',
+  '😱',
+  '🥳',
+  '👍',
+  '👎',
+  '👏',
+  '🙌',
+  '🙏',
+  '💪',
+  '👋',
+  '🤝',
+  '❤️',
+  '🧡',
+  '💛',
+  '💚',
+  '💙',
+  '💜',
+  '🔥',
+  '✨',
+  '🎉',
+  '🎂',
+  '☕',
+  '🍕',
+  '⚽',
+  '🎵',
+  '📷',
+  '🎙️',
+];
 
 /// Acciones del menú ⋮ dentro de la conversación.
 enum _ChatMenuAction { styles, media, mute, contact, more }
@@ -1369,20 +2842,125 @@ String _clockTime(DateTime instant) =>
     '${instant.hour.toString().padLeft(2, '0')}:'
     '${instant.minute.toString().padLeft(2, '0')}';
 
+/// «Última vez» en lenguaje natural («hace 5 min», «ayer», «el 12/09»).
+String _lastSeenLabel(DateTime seen) {
+  final Duration diff = DateTime.now().difference(seen);
+  if (diff.inMinutes < 1) {
+    return 'hace un momento';
+  }
+  if (diff.inMinutes < 60) {
+    return 'hace ${diff.inMinutes} min';
+  }
+  if (diff.inHours < 24) {
+    return 'hace ${diff.inHours} h';
+  }
+  if (diff.inDays == 1) {
+    return 'ayer';
+  }
+  if (diff.inDays < 7) {
+    return 'hace ${diff.inDays} días';
+  }
+  final String day = seen.day.toString().padLeft(2, '0');
+  final String month = seen.month.toString().padLeft(2, '0');
+  return 'el $day/$month';
+}
+
+/// Instante de un elemento de la línea de tiempo (mensaje o llamada).
+DateTime _timelineAt(Object item) =>
+    item is CallLogEntry ? item.at : (item as ChatMessage).sentAt;
+
+/// Línea de sistema en la conversación para una llamada terminada.
+class _CallLogLine extends StatelessWidget {
+  const _CallLogLine({required this.entry});
+
+  final CallLogEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final bool missed = entry.outcome.isMissed;
+    final Color color = missed ? scheme.error : scheme.onSurfaceVariant;
+    final IconData icon = switch (entry.outcome) {
+      CallOutcome.missed || CallOutcome.noAnswer => Icons.call_missed,
+      CallOutcome.rejected => Icons.call_end,
+      CallOutcome.busy => Icons.phone_disabled_outlined,
+      CallOutcome.canceled || CallOutcome.failed => Icons.call_missed_outgoing,
+      CallOutcome.completed =>
+        entry.isOutgoing ? Icons.call_made : Icons.call_received,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: QbolaSpacing.sm),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: QbolaSpacing.md,
+            vertical: QbolaSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(QbolaRadius.pill),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: QbolaSpacing.xs),
+              Text(
+                '${entry.description} · ${_clockTime(entry.at.toLocal())}',
+                style: textTheme.labelMedium?.copyWith(color: color),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Indicador de estado de un mensaje saliente.
 ///
 /// `waitingAck` = el relay **aceptó** el sobre (acuse de transporte, T11): un
-/// solo tick. El doble tick queda reservado para los recibos de entrega/lectura
-/// (T8, fuera de P2.2). Sin transporte, el estado es `queued` (reloj).
+/// solo tick. El **doble tick** refleja los recibos E2E (T8): gris al
+/// **entregar** y en el **morado de marca** al **leer**. Sin transporte, el
+/// estado es `queued` (reloj).
 Icon _receiptIcon(MessageState state, QbolaColors qbola) {
-  final Color color = qbola.onBubbleOutgoing.withValues(alpha: 0.75);
+  final Color muted = qbola.onBubbleOutgoing.withValues(alpha: 0.75);
   return switch (state) {
-    MessageState.failed => Icon(Icons.error_outline, size: 12, color: color),
-    MessageState.delivered ||
-    MessageState.read => Icon(Icons.done_all, size: 12, color: color),
-    MessageState.waitingAck => Icon(Icons.check, size: 12, color: color),
-    _ => Icon(Icons.schedule, size: 12, color: color),
+    MessageState.failed => Icon(Icons.error_outline, size: 12, color: muted),
+    // Leído: doble tick en **rojo intenso** (el destinatario lo leyó).
+    MessageState.read => const Icon(
+      Icons.done_all,
+      size: 12,
+      color: QbolaPalette.receiptRead,
+    ),
+    // Entregado: doble tick **rosado intenso** (llegó, aún sin leer).
+    MessageState.delivered => const Icon(
+      Icons.done_all,
+      size: 12,
+      color: QbolaPalette.receiptDelivered,
+    ),
+    MessageState.waitingAck => Icon(Icons.check, size: 12, color: muted),
+    _ => Icon(Icons.schedule, size: 12, color: muted),
   };
+}
+
+/// Fondo mostrado al deslizar una burbuja hacia la derecha: icono de responder.
+class _ReplySwipeBackground extends StatelessWidget {
+  const _ReplySwipeBackground();
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(left: QbolaSpacing.lg),
+        child: Icon(Icons.reply_rounded, color: scheme.primary),
+      ),
+    );
+  }
 }
 
 /// Aparición de una burbuja nueva: fundido y un desplazamiento corto hacia

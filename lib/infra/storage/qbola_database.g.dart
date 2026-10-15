@@ -653,10 +653,6 @@ class $MessagesTable extends Messages
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
-  List<Set<GeneratedColumn>> get uniqueKeys => [
-    {conversationId, seq},
-  ];
-  @override
   MessageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return MessageRow(
@@ -2992,6 +2988,819 @@ class TrustEventsCompanion extends UpdateCompanion<TrustEventRow> {
   }
 }
 
+class $QuarantineEnvelopesTable extends QuarantineEnvelopes
+    with TableInfo<$QuarantineEnvelopesTable, QuarantineEnvelopeRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $QuarantineEnvelopesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _envelopeIdMeta = const VerificationMeta(
+    'envelopeId',
+  );
+  @override
+  late final GeneratedColumn<String> envelopeId = GeneratedColumn<String>(
+    'envelope_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> payload = GeneratedColumn<Uint8List>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sizeBytesMeta = const VerificationMeta(
+    'sizeBytes',
+  );
+  @override
+  late final GeneratedColumn<int> sizeBytes = GeneratedColumn<int>(
+    'size_bytes',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _senderHintMeta = const VerificationMeta(
+    'senderHint',
+  );
+  @override
+  late final GeneratedColumn<String> senderHint = GeneratedColumn<String>(
+    'sender_hint',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _envelopeExpiresAtMeta = const VerificationMeta(
+    'envelopeExpiresAt',
+  );
+  @override
+  late final GeneratedColumn<int> envelopeExpiresAt = GeneratedColumn<int>(
+    'envelope_expires_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _firstSeenAtMeta = const VerificationMeta(
+    'firstSeenAt',
+  );
+  @override
+  late final GeneratedColumn<int> firstSeenAt = GeneratedColumn<int>(
+    'first_seen_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastAttemptAtMeta = const VerificationMeta(
+    'lastAttemptAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastAttemptAt = GeneratedColumn<int>(
+    'last_attempt_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _appBuildMeta = const VerificationMeta(
+    'appBuild',
+  );
+  @override
+  late final GeneratedColumn<int> appBuild = GeneratedColumn<int>(
+    'app_build',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastRetryBuildMeta = const VerificationMeta(
+    'lastRetryBuild',
+  );
+  @override
+  late final GeneratedColumn<int> lastRetryBuild = GeneratedColumn<int>(
+    'last_retry_build',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _identityFingerprintMeta =
+      const VerificationMeta('identityFingerprint');
+  @override
+  late final GeneratedColumn<String> identityFingerprint =
+      GeneratedColumn<String>(
+        'identity_fingerprint',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _quarantineExpiresAtMeta =
+      const VerificationMeta('quarantineExpiresAt');
+  @override
+  late final GeneratedColumn<int> quarantineExpiresAt = GeneratedColumn<int>(
+    'quarantine_expires_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    envelopeId,
+    payload,
+    sizeBytes,
+    senderHint,
+    reason,
+    envelopeExpiresAt,
+    firstSeenAt,
+    lastAttemptAt,
+    attempts,
+    appBuild,
+    lastRetryBuild,
+    identityFingerprint,
+    quarantineExpiresAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'quarantine_envelopes';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<QuarantineEnvelopeRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('envelope_id')) {
+      context.handle(
+        _envelopeIdMeta,
+        envelopeId.isAcceptableOrUnknown(data['envelope_id']!, _envelopeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_envelopeIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    if (data.containsKey('size_bytes')) {
+      context.handle(
+        _sizeBytesMeta,
+        sizeBytes.isAcceptableOrUnknown(data['size_bytes']!, _sizeBytesMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sizeBytesMeta);
+    }
+    if (data.containsKey('sender_hint')) {
+      context.handle(
+        _senderHintMeta,
+        senderHint.isAcceptableOrUnknown(data['sender_hint']!, _senderHintMeta),
+      );
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_reasonMeta);
+    }
+    if (data.containsKey('envelope_expires_at')) {
+      context.handle(
+        _envelopeExpiresAtMeta,
+        envelopeExpiresAt.isAcceptableOrUnknown(
+          data['envelope_expires_at']!,
+          _envelopeExpiresAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('first_seen_at')) {
+      context.handle(
+        _firstSeenAtMeta,
+        firstSeenAt.isAcceptableOrUnknown(
+          data['first_seen_at']!,
+          _firstSeenAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_firstSeenAtMeta);
+    }
+    if (data.containsKey('last_attempt_at')) {
+      context.handle(
+        _lastAttemptAtMeta,
+        lastAttemptAt.isAcceptableOrUnknown(
+          data['last_attempt_at']!,
+          _lastAttemptAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_lastAttemptAtMeta);
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('app_build')) {
+      context.handle(
+        _appBuildMeta,
+        appBuild.isAcceptableOrUnknown(data['app_build']!, _appBuildMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_appBuildMeta);
+    }
+    if (data.containsKey('last_retry_build')) {
+      context.handle(
+        _lastRetryBuildMeta,
+        lastRetryBuild.isAcceptableOrUnknown(
+          data['last_retry_build']!,
+          _lastRetryBuildMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_lastRetryBuildMeta);
+    }
+    if (data.containsKey('identity_fingerprint')) {
+      context.handle(
+        _identityFingerprintMeta,
+        identityFingerprint.isAcceptableOrUnknown(
+          data['identity_fingerprint']!,
+          _identityFingerprintMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_identityFingerprintMeta);
+    }
+    if (data.containsKey('quarantine_expires_at')) {
+      context.handle(
+        _quarantineExpiresAtMeta,
+        quarantineExpiresAt.isAcceptableOrUnknown(
+          data['quarantine_expires_at']!,
+          _quarantineExpiresAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_quarantineExpiresAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {envelopeId};
+  @override
+  QuarantineEnvelopeRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return QuarantineEnvelopeRow(
+      envelopeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}envelope_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}payload'],
+      )!,
+      sizeBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}size_bytes'],
+      )!,
+      senderHint: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender_hint'],
+      ),
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      )!,
+      envelopeExpiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}envelope_expires_at'],
+      ),
+      firstSeenAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}first_seen_at'],
+      )!,
+      lastAttemptAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_attempt_at'],
+      )!,
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      appBuild: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}app_build'],
+      )!,
+      lastRetryBuild: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_retry_build'],
+      )!,
+      identityFingerprint: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}identity_fingerprint'],
+      )!,
+      quarantineExpiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}quarantine_expires_at'],
+      )!,
+    );
+  }
+
+  @override
+  $QuarantineEnvelopesTable createAlias(String alias) {
+    return $QuarantineEnvelopesTable(attachedDatabase, alias);
+  }
+}
+
+class QuarantineEnvelopeRow extends DataClass
+    implements Insertable<QuarantineEnvelopeRow> {
+  /// `envelopeId` (mismo identificador que usa el ACK del relay).
+  final String envelopeId;
+
+  /// Bytes crudos del sobre = ciphertext E2EE. Nunca plaintext.
+  final Uint8List payload;
+  final int sizeBytes;
+  final String? senderHint;
+
+  /// Clase de error que la cuarentenó (p. ej. `SignatureInvalid`).
+  final String reason;
+
+  /// `createdAt + ttl` del sobre si es parseable (base del TTL de retención).
+  final int? envelopeExpiresAt;
+  final int firstSeenAt;
+  final int lastAttemptAt;
+  final int attempts;
+
+  /// Build de QBolá al cuarentenar (dispara el reintento tras actualización).
+  final int appBuild;
+
+  /// Build del último intento de revalidación (una vez por actualización).
+  final int lastRetryBuild;
+
+  /// Identidad activa al cuarentenar: aísla la cuarentena por identidad.
+  final String identityFingerprint;
+
+  /// Momento en que el elemento deja de custodiarse (purga automática).
+  final int quarantineExpiresAt;
+  const QuarantineEnvelopeRow({
+    required this.envelopeId,
+    required this.payload,
+    required this.sizeBytes,
+    this.senderHint,
+    required this.reason,
+    this.envelopeExpiresAt,
+    required this.firstSeenAt,
+    required this.lastAttemptAt,
+    required this.attempts,
+    required this.appBuild,
+    required this.lastRetryBuild,
+    required this.identityFingerprint,
+    required this.quarantineExpiresAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['envelope_id'] = Variable<String>(envelopeId);
+    map['payload'] = Variable<Uint8List>(payload);
+    map['size_bytes'] = Variable<int>(sizeBytes);
+    if (!nullToAbsent || senderHint != null) {
+      map['sender_hint'] = Variable<String>(senderHint);
+    }
+    map['reason'] = Variable<String>(reason);
+    if (!nullToAbsent || envelopeExpiresAt != null) {
+      map['envelope_expires_at'] = Variable<int>(envelopeExpiresAt);
+    }
+    map['first_seen_at'] = Variable<int>(firstSeenAt);
+    map['last_attempt_at'] = Variable<int>(lastAttemptAt);
+    map['attempts'] = Variable<int>(attempts);
+    map['app_build'] = Variable<int>(appBuild);
+    map['last_retry_build'] = Variable<int>(lastRetryBuild);
+    map['identity_fingerprint'] = Variable<String>(identityFingerprint);
+    map['quarantine_expires_at'] = Variable<int>(quarantineExpiresAt);
+    return map;
+  }
+
+  QuarantineEnvelopesCompanion toCompanion(bool nullToAbsent) {
+    return QuarantineEnvelopesCompanion(
+      envelopeId: Value(envelopeId),
+      payload: Value(payload),
+      sizeBytes: Value(sizeBytes),
+      senderHint: senderHint == null && nullToAbsent
+          ? const Value.absent()
+          : Value(senderHint),
+      reason: Value(reason),
+      envelopeExpiresAt: envelopeExpiresAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(envelopeExpiresAt),
+      firstSeenAt: Value(firstSeenAt),
+      lastAttemptAt: Value(lastAttemptAt),
+      attempts: Value(attempts),
+      appBuild: Value(appBuild),
+      lastRetryBuild: Value(lastRetryBuild),
+      identityFingerprint: Value(identityFingerprint),
+      quarantineExpiresAt: Value(quarantineExpiresAt),
+    );
+  }
+
+  factory QuarantineEnvelopeRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return QuarantineEnvelopeRow(
+      envelopeId: serializer.fromJson<String>(json['envelopeId']),
+      payload: serializer.fromJson<Uint8List>(json['payload']),
+      sizeBytes: serializer.fromJson<int>(json['sizeBytes']),
+      senderHint: serializer.fromJson<String?>(json['senderHint']),
+      reason: serializer.fromJson<String>(json['reason']),
+      envelopeExpiresAt: serializer.fromJson<int?>(json['envelopeExpiresAt']),
+      firstSeenAt: serializer.fromJson<int>(json['firstSeenAt']),
+      lastAttemptAt: serializer.fromJson<int>(json['lastAttemptAt']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      appBuild: serializer.fromJson<int>(json['appBuild']),
+      lastRetryBuild: serializer.fromJson<int>(json['lastRetryBuild']),
+      identityFingerprint: serializer.fromJson<String>(
+        json['identityFingerprint'],
+      ),
+      quarantineExpiresAt: serializer.fromJson<int>(
+        json['quarantineExpiresAt'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'envelopeId': serializer.toJson<String>(envelopeId),
+      'payload': serializer.toJson<Uint8List>(payload),
+      'sizeBytes': serializer.toJson<int>(sizeBytes),
+      'senderHint': serializer.toJson<String?>(senderHint),
+      'reason': serializer.toJson<String>(reason),
+      'envelopeExpiresAt': serializer.toJson<int?>(envelopeExpiresAt),
+      'firstSeenAt': serializer.toJson<int>(firstSeenAt),
+      'lastAttemptAt': serializer.toJson<int>(lastAttemptAt),
+      'attempts': serializer.toJson<int>(attempts),
+      'appBuild': serializer.toJson<int>(appBuild),
+      'lastRetryBuild': serializer.toJson<int>(lastRetryBuild),
+      'identityFingerprint': serializer.toJson<String>(identityFingerprint),
+      'quarantineExpiresAt': serializer.toJson<int>(quarantineExpiresAt),
+    };
+  }
+
+  QuarantineEnvelopeRow copyWith({
+    String? envelopeId,
+    Uint8List? payload,
+    int? sizeBytes,
+    Value<String?> senderHint = const Value.absent(),
+    String? reason,
+    Value<int?> envelopeExpiresAt = const Value.absent(),
+    int? firstSeenAt,
+    int? lastAttemptAt,
+    int? attempts,
+    int? appBuild,
+    int? lastRetryBuild,
+    String? identityFingerprint,
+    int? quarantineExpiresAt,
+  }) => QuarantineEnvelopeRow(
+    envelopeId: envelopeId ?? this.envelopeId,
+    payload: payload ?? this.payload,
+    sizeBytes: sizeBytes ?? this.sizeBytes,
+    senderHint: senderHint.present ? senderHint.value : this.senderHint,
+    reason: reason ?? this.reason,
+    envelopeExpiresAt: envelopeExpiresAt.present
+        ? envelopeExpiresAt.value
+        : this.envelopeExpiresAt,
+    firstSeenAt: firstSeenAt ?? this.firstSeenAt,
+    lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
+    attempts: attempts ?? this.attempts,
+    appBuild: appBuild ?? this.appBuild,
+    lastRetryBuild: lastRetryBuild ?? this.lastRetryBuild,
+    identityFingerprint: identityFingerprint ?? this.identityFingerprint,
+    quarantineExpiresAt: quarantineExpiresAt ?? this.quarantineExpiresAt,
+  );
+  QuarantineEnvelopeRow copyWithCompanion(QuarantineEnvelopesCompanion data) {
+    return QuarantineEnvelopeRow(
+      envelopeId: data.envelopeId.present
+          ? data.envelopeId.value
+          : this.envelopeId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+      sizeBytes: data.sizeBytes.present ? data.sizeBytes.value : this.sizeBytes,
+      senderHint: data.senderHint.present
+          ? data.senderHint.value
+          : this.senderHint,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      envelopeExpiresAt: data.envelopeExpiresAt.present
+          ? data.envelopeExpiresAt.value
+          : this.envelopeExpiresAt,
+      firstSeenAt: data.firstSeenAt.present
+          ? data.firstSeenAt.value
+          : this.firstSeenAt,
+      lastAttemptAt: data.lastAttemptAt.present
+          ? data.lastAttemptAt.value
+          : this.lastAttemptAt,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      appBuild: data.appBuild.present ? data.appBuild.value : this.appBuild,
+      lastRetryBuild: data.lastRetryBuild.present
+          ? data.lastRetryBuild.value
+          : this.lastRetryBuild,
+      identityFingerprint: data.identityFingerprint.present
+          ? data.identityFingerprint.value
+          : this.identityFingerprint,
+      quarantineExpiresAt: data.quarantineExpiresAt.present
+          ? data.quarantineExpiresAt.value
+          : this.quarantineExpiresAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('QuarantineEnvelopeRow(')
+          ..write('envelopeId: $envelopeId, ')
+          ..write('payload: $payload, ')
+          ..write('sizeBytes: $sizeBytes, ')
+          ..write('senderHint: $senderHint, ')
+          ..write('reason: $reason, ')
+          ..write('envelopeExpiresAt: $envelopeExpiresAt, ')
+          ..write('firstSeenAt: $firstSeenAt, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
+          ..write('attempts: $attempts, ')
+          ..write('appBuild: $appBuild, ')
+          ..write('lastRetryBuild: $lastRetryBuild, ')
+          ..write('identityFingerprint: $identityFingerprint, ')
+          ..write('quarantineExpiresAt: $quarantineExpiresAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    envelopeId,
+    $driftBlobEquality.hash(payload),
+    sizeBytes,
+    senderHint,
+    reason,
+    envelopeExpiresAt,
+    firstSeenAt,
+    lastAttemptAt,
+    attempts,
+    appBuild,
+    lastRetryBuild,
+    identityFingerprint,
+    quarantineExpiresAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is QuarantineEnvelopeRow &&
+          other.envelopeId == this.envelopeId &&
+          $driftBlobEquality.equals(other.payload, this.payload) &&
+          other.sizeBytes == this.sizeBytes &&
+          other.senderHint == this.senderHint &&
+          other.reason == this.reason &&
+          other.envelopeExpiresAt == this.envelopeExpiresAt &&
+          other.firstSeenAt == this.firstSeenAt &&
+          other.lastAttemptAt == this.lastAttemptAt &&
+          other.attempts == this.attempts &&
+          other.appBuild == this.appBuild &&
+          other.lastRetryBuild == this.lastRetryBuild &&
+          other.identityFingerprint == this.identityFingerprint &&
+          other.quarantineExpiresAt == this.quarantineExpiresAt);
+}
+
+class QuarantineEnvelopesCompanion
+    extends UpdateCompanion<QuarantineEnvelopeRow> {
+  final Value<String> envelopeId;
+  final Value<Uint8List> payload;
+  final Value<int> sizeBytes;
+  final Value<String?> senderHint;
+  final Value<String> reason;
+  final Value<int?> envelopeExpiresAt;
+  final Value<int> firstSeenAt;
+  final Value<int> lastAttemptAt;
+  final Value<int> attempts;
+  final Value<int> appBuild;
+  final Value<int> lastRetryBuild;
+  final Value<String> identityFingerprint;
+  final Value<int> quarantineExpiresAt;
+  final Value<int> rowid;
+  const QuarantineEnvelopesCompanion({
+    this.envelopeId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.sizeBytes = const Value.absent(),
+    this.senderHint = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.envelopeExpiresAt = const Value.absent(),
+    this.firstSeenAt = const Value.absent(),
+    this.lastAttemptAt = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.appBuild = const Value.absent(),
+    this.lastRetryBuild = const Value.absent(),
+    this.identityFingerprint = const Value.absent(),
+    this.quarantineExpiresAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  QuarantineEnvelopesCompanion.insert({
+    required String envelopeId,
+    required Uint8List payload,
+    required int sizeBytes,
+    this.senderHint = const Value.absent(),
+    required String reason,
+    this.envelopeExpiresAt = const Value.absent(),
+    required int firstSeenAt,
+    required int lastAttemptAt,
+    this.attempts = const Value.absent(),
+    required int appBuild,
+    required int lastRetryBuild,
+    required String identityFingerprint,
+    required int quarantineExpiresAt,
+    this.rowid = const Value.absent(),
+  }) : envelopeId = Value(envelopeId),
+       payload = Value(payload),
+       sizeBytes = Value(sizeBytes),
+       reason = Value(reason),
+       firstSeenAt = Value(firstSeenAt),
+       lastAttemptAt = Value(lastAttemptAt),
+       appBuild = Value(appBuild),
+       lastRetryBuild = Value(lastRetryBuild),
+       identityFingerprint = Value(identityFingerprint),
+       quarantineExpiresAt = Value(quarantineExpiresAt);
+  static Insertable<QuarantineEnvelopeRow> custom({
+    Expression<String>? envelopeId,
+    Expression<Uint8List>? payload,
+    Expression<int>? sizeBytes,
+    Expression<String>? senderHint,
+    Expression<String>? reason,
+    Expression<int>? envelopeExpiresAt,
+    Expression<int>? firstSeenAt,
+    Expression<int>? lastAttemptAt,
+    Expression<int>? attempts,
+    Expression<int>? appBuild,
+    Expression<int>? lastRetryBuild,
+    Expression<String>? identityFingerprint,
+    Expression<int>? quarantineExpiresAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (envelopeId != null) 'envelope_id': envelopeId,
+      if (payload != null) 'payload': payload,
+      if (sizeBytes != null) 'size_bytes': sizeBytes,
+      if (senderHint != null) 'sender_hint': senderHint,
+      if (reason != null) 'reason': reason,
+      if (envelopeExpiresAt != null) 'envelope_expires_at': envelopeExpiresAt,
+      if (firstSeenAt != null) 'first_seen_at': firstSeenAt,
+      if (lastAttemptAt != null) 'last_attempt_at': lastAttemptAt,
+      if (attempts != null) 'attempts': attempts,
+      if (appBuild != null) 'app_build': appBuild,
+      if (lastRetryBuild != null) 'last_retry_build': lastRetryBuild,
+      if (identityFingerprint != null)
+        'identity_fingerprint': identityFingerprint,
+      if (quarantineExpiresAt != null)
+        'quarantine_expires_at': quarantineExpiresAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  QuarantineEnvelopesCompanion copyWith({
+    Value<String>? envelopeId,
+    Value<Uint8List>? payload,
+    Value<int>? sizeBytes,
+    Value<String?>? senderHint,
+    Value<String>? reason,
+    Value<int?>? envelopeExpiresAt,
+    Value<int>? firstSeenAt,
+    Value<int>? lastAttemptAt,
+    Value<int>? attempts,
+    Value<int>? appBuild,
+    Value<int>? lastRetryBuild,
+    Value<String>? identityFingerprint,
+    Value<int>? quarantineExpiresAt,
+    Value<int>? rowid,
+  }) {
+    return QuarantineEnvelopesCompanion(
+      envelopeId: envelopeId ?? this.envelopeId,
+      payload: payload ?? this.payload,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      senderHint: senderHint ?? this.senderHint,
+      reason: reason ?? this.reason,
+      envelopeExpiresAt: envelopeExpiresAt ?? this.envelopeExpiresAt,
+      firstSeenAt: firstSeenAt ?? this.firstSeenAt,
+      lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
+      attempts: attempts ?? this.attempts,
+      appBuild: appBuild ?? this.appBuild,
+      lastRetryBuild: lastRetryBuild ?? this.lastRetryBuild,
+      identityFingerprint: identityFingerprint ?? this.identityFingerprint,
+      quarantineExpiresAt: quarantineExpiresAt ?? this.quarantineExpiresAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (envelopeId.present) {
+      map['envelope_id'] = Variable<String>(envelopeId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<Uint8List>(payload.value);
+    }
+    if (sizeBytes.present) {
+      map['size_bytes'] = Variable<int>(sizeBytes.value);
+    }
+    if (senderHint.present) {
+      map['sender_hint'] = Variable<String>(senderHint.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (envelopeExpiresAt.present) {
+      map['envelope_expires_at'] = Variable<int>(envelopeExpiresAt.value);
+    }
+    if (firstSeenAt.present) {
+      map['first_seen_at'] = Variable<int>(firstSeenAt.value);
+    }
+    if (lastAttemptAt.present) {
+      map['last_attempt_at'] = Variable<int>(lastAttemptAt.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (appBuild.present) {
+      map['app_build'] = Variable<int>(appBuild.value);
+    }
+    if (lastRetryBuild.present) {
+      map['last_retry_build'] = Variable<int>(lastRetryBuild.value);
+    }
+    if (identityFingerprint.present) {
+      map['identity_fingerprint'] = Variable<String>(identityFingerprint.value);
+    }
+    if (quarantineExpiresAt.present) {
+      map['quarantine_expires_at'] = Variable<int>(quarantineExpiresAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('QuarantineEnvelopesCompanion(')
+          ..write('envelopeId: $envelopeId, ')
+          ..write('payload: $payload, ')
+          ..write('sizeBytes: $sizeBytes, ')
+          ..write('senderHint: $senderHint, ')
+          ..write('reason: $reason, ')
+          ..write('envelopeExpiresAt: $envelopeExpiresAt, ')
+          ..write('firstSeenAt: $firstSeenAt, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
+          ..write('attempts: $attempts, ')
+          ..write('appBuild: $appBuild, ')
+          ..write('lastRetryBuild: $lastRetryBuild, ')
+          ..write('identityFingerprint: $identityFingerprint, ')
+          ..write('quarantineExpiresAt: $quarantineExpiresAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$QbolaDatabase extends GeneratedDatabase {
   _$QbolaDatabase(QueryExecutor e) : super(e);
   $QbolaDatabaseManager get managers => $QbolaDatabaseManager(this);
@@ -3004,6 +3813,8 @@ abstract class _$QbolaDatabase extends GeneratedDatabase {
   late final $ReadReceiptsTable readReceipts = $ReadReceiptsTable(this);
   late final $RoutingCacheTable routingCache = $RoutingCacheTable(this);
   late final $TrustEventsTable trustEvents = $TrustEventsTable(this);
+  late final $QuarantineEnvelopesTable quarantineEnvelopes =
+      $QuarantineEnvelopesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3016,6 +3827,7 @@ abstract class _$QbolaDatabase extends GeneratedDatabase {
     readReceipts,
     routingCache,
     trustEvents,
+    quarantineEnvelopes,
   ];
 }
 
@@ -4602,6 +5414,390 @@ typedef $$TrustEventsTableProcessedTableManager =
       TrustEventRow,
       PrefetchHooks Function()
     >;
+typedef $$QuarantineEnvelopesTableCreateCompanionBuilder =
+    QuarantineEnvelopesCompanion Function({
+      required String envelopeId,
+      required Uint8List payload,
+      required int sizeBytes,
+      Value<String?> senderHint,
+      required String reason,
+      Value<int?> envelopeExpiresAt,
+      required int firstSeenAt,
+      required int lastAttemptAt,
+      Value<int> attempts,
+      required int appBuild,
+      required int lastRetryBuild,
+      required String identityFingerprint,
+      required int quarantineExpiresAt,
+      Value<int> rowid,
+    });
+typedef $$QuarantineEnvelopesTableUpdateCompanionBuilder =
+    QuarantineEnvelopesCompanion Function({
+      Value<String> envelopeId,
+      Value<Uint8List> payload,
+      Value<int> sizeBytes,
+      Value<String?> senderHint,
+      Value<String> reason,
+      Value<int?> envelopeExpiresAt,
+      Value<int> firstSeenAt,
+      Value<int> lastAttemptAt,
+      Value<int> attempts,
+      Value<int> appBuild,
+      Value<int> lastRetryBuild,
+      Value<String> identityFingerprint,
+      Value<int> quarantineExpiresAt,
+      Value<int> rowid,
+    });
+
+class $$QuarantineEnvelopesTableFilterComposer
+    extends Composer<_$QbolaDatabase, $QuarantineEnvelopesTable> {
+  $$QuarantineEnvelopesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get envelopeId => $composableBuilder(
+    column: $table.envelopeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sizeBytes => $composableBuilder(
+    column: $table.sizeBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get senderHint => $composableBuilder(
+    column: $table.senderHint,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get envelopeExpiresAt => $composableBuilder(
+    column: $table.envelopeExpiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get firstSeenAt => $composableBuilder(
+    column: $table.firstSeenAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastAttemptAt => $composableBuilder(
+    column: $table.lastAttemptAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get appBuild => $composableBuilder(
+    column: $table.appBuild,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastRetryBuild => $composableBuilder(
+    column: $table.lastRetryBuild,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get identityFingerprint => $composableBuilder(
+    column: $table.identityFingerprint,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get quarantineExpiresAt => $composableBuilder(
+    column: $table.quarantineExpiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$QuarantineEnvelopesTableOrderingComposer
+    extends Composer<_$QbolaDatabase, $QuarantineEnvelopesTable> {
+  $$QuarantineEnvelopesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get envelopeId => $composableBuilder(
+    column: $table.envelopeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sizeBytes => $composableBuilder(
+    column: $table.sizeBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get senderHint => $composableBuilder(
+    column: $table.senderHint,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get envelopeExpiresAt => $composableBuilder(
+    column: $table.envelopeExpiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get firstSeenAt => $composableBuilder(
+    column: $table.firstSeenAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastAttemptAt => $composableBuilder(
+    column: $table.lastAttemptAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get appBuild => $composableBuilder(
+    column: $table.appBuild,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastRetryBuild => $composableBuilder(
+    column: $table.lastRetryBuild,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get identityFingerprint => $composableBuilder(
+    column: $table.identityFingerprint,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get quarantineExpiresAt => $composableBuilder(
+    column: $table.quarantineExpiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$QuarantineEnvelopesTableAnnotationComposer
+    extends Composer<_$QbolaDatabase, $QuarantineEnvelopesTable> {
+  $$QuarantineEnvelopesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get envelopeId => $composableBuilder(
+    column: $table.envelopeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+
+  GeneratedColumn<int> get sizeBytes =>
+      $composableBuilder(column: $table.sizeBytes, builder: (column) => column);
+
+  GeneratedColumn<String> get senderHint => $composableBuilder(
+    column: $table.senderHint,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<int> get envelopeExpiresAt => $composableBuilder(
+    column: $table.envelopeExpiresAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get firstSeenAt => $composableBuilder(
+    column: $table.firstSeenAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastAttemptAt => $composableBuilder(
+    column: $table.lastAttemptAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<int> get appBuild =>
+      $composableBuilder(column: $table.appBuild, builder: (column) => column);
+
+  GeneratedColumn<int> get lastRetryBuild => $composableBuilder(
+    column: $table.lastRetryBuild,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get identityFingerprint => $composableBuilder(
+    column: $table.identityFingerprint,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get quarantineExpiresAt => $composableBuilder(
+    column: $table.quarantineExpiresAt,
+    builder: (column) => column,
+  );
+}
+
+class $$QuarantineEnvelopesTableTableManager
+    extends
+        RootTableManager<
+          _$QbolaDatabase,
+          $QuarantineEnvelopesTable,
+          QuarantineEnvelopeRow,
+          $$QuarantineEnvelopesTableFilterComposer,
+          $$QuarantineEnvelopesTableOrderingComposer,
+          $$QuarantineEnvelopesTableAnnotationComposer,
+          $$QuarantineEnvelopesTableCreateCompanionBuilder,
+          $$QuarantineEnvelopesTableUpdateCompanionBuilder,
+          (
+            QuarantineEnvelopeRow,
+            BaseReferences<
+              _$QbolaDatabase,
+              $QuarantineEnvelopesTable,
+              QuarantineEnvelopeRow
+            >,
+          ),
+          QuarantineEnvelopeRow,
+          PrefetchHooks Function()
+        > {
+  $$QuarantineEnvelopesTableTableManager(
+    _$QbolaDatabase db,
+    $QuarantineEnvelopesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$QuarantineEnvelopesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$QuarantineEnvelopesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$QuarantineEnvelopesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> envelopeId = const Value.absent(),
+                Value<Uint8List> payload = const Value.absent(),
+                Value<int> sizeBytes = const Value.absent(),
+                Value<String?> senderHint = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<int?> envelopeExpiresAt = const Value.absent(),
+                Value<int> firstSeenAt = const Value.absent(),
+                Value<int> lastAttemptAt = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<int> appBuild = const Value.absent(),
+                Value<int> lastRetryBuild = const Value.absent(),
+                Value<String> identityFingerprint = const Value.absent(),
+                Value<int> quarantineExpiresAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => QuarantineEnvelopesCompanion(
+                envelopeId: envelopeId,
+                payload: payload,
+                sizeBytes: sizeBytes,
+                senderHint: senderHint,
+                reason: reason,
+                envelopeExpiresAt: envelopeExpiresAt,
+                firstSeenAt: firstSeenAt,
+                lastAttemptAt: lastAttemptAt,
+                attempts: attempts,
+                appBuild: appBuild,
+                lastRetryBuild: lastRetryBuild,
+                identityFingerprint: identityFingerprint,
+                quarantineExpiresAt: quarantineExpiresAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String envelopeId,
+                required Uint8List payload,
+                required int sizeBytes,
+                Value<String?> senderHint = const Value.absent(),
+                required String reason,
+                Value<int?> envelopeExpiresAt = const Value.absent(),
+                required int firstSeenAt,
+                required int lastAttemptAt,
+                Value<int> attempts = const Value.absent(),
+                required int appBuild,
+                required int lastRetryBuild,
+                required String identityFingerprint,
+                required int quarantineExpiresAt,
+                Value<int> rowid = const Value.absent(),
+              }) => QuarantineEnvelopesCompanion.insert(
+                envelopeId: envelopeId,
+                payload: payload,
+                sizeBytes: sizeBytes,
+                senderHint: senderHint,
+                reason: reason,
+                envelopeExpiresAt: envelopeExpiresAt,
+                firstSeenAt: firstSeenAt,
+                lastAttemptAt: lastAttemptAt,
+                attempts: attempts,
+                appBuild: appBuild,
+                lastRetryBuild: lastRetryBuild,
+                identityFingerprint: identityFingerprint,
+                quarantineExpiresAt: quarantineExpiresAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$QuarantineEnvelopesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$QbolaDatabase,
+      $QuarantineEnvelopesTable,
+      QuarantineEnvelopeRow,
+      $$QuarantineEnvelopesTableFilterComposer,
+      $$QuarantineEnvelopesTableOrderingComposer,
+      $$QuarantineEnvelopesTableAnnotationComposer,
+      $$QuarantineEnvelopesTableCreateCompanionBuilder,
+      $$QuarantineEnvelopesTableUpdateCompanionBuilder,
+      (
+        QuarantineEnvelopeRow,
+        BaseReferences<
+          _$QbolaDatabase,
+          $QuarantineEnvelopesTable,
+          QuarantineEnvelopeRow
+        >,
+      ),
+      QuarantineEnvelopeRow,
+      PrefetchHooks Function()
+    >;
 
 class $QbolaDatabaseManager {
   final _$QbolaDatabase _db;
@@ -4620,4 +5816,6 @@ class $QbolaDatabaseManager {
       $$RoutingCacheTableTableManager(_db, _db.routingCache);
   $$TrustEventsTableTableManager get trustEvents =>
       $$TrustEventsTableTableManager(_db, _db.trustEvents);
+  $$QuarantineEnvelopesTableTableManager get quarantineEnvelopes =>
+      $$QuarantineEnvelopesTableTableManager(_db, _db.quarantineEnvelopes);
 }

@@ -154,6 +154,30 @@ void main() {
     await d.dispose();
   });
 
+  test('resumeNow adelanta los reintentos en espera (vuelve la red)',
+      () async {
+    await seed('m-resume');
+    int calls = 0;
+    final d = drainer(
+      send: (Message _) async {
+        calls++;
+        return calls == 1 ? const SendError('sin red') : const SendAccepted();
+      },
+      backoff: (int _) => const Duration(minutes: 5),
+    );
+    await d.tick();
+    // Tras fallar, espera 5 min: no elegible todavía.
+    expect(await outbox.due(clock.now()), isEmpty);
+
+    // Vuelve la red: se limpia la espera y se reintenta de inmediato.
+    await d.resumeNow();
+    final OutboxEntry? entry = await outbox.findByMessageId(
+      const MessageId('m-resume'),
+    );
+    expect(entry!.state, OutboxState.waitingAck);
+    await d.dispose();
+  });
+
   test('expira tras el TTL (24 h) sin enviar', () async {
     await seed('m-exp');
     final d = drainer(

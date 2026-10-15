@@ -9,13 +9,44 @@ library;
 /// [changed] es un estado de **seguridad**: las claves públicas del contacto
 /// dejaron de coincidir con las guardadas, así que exige re-verificación en
 /// persona. La identidad nueva **no** se adopta en silencio.
-enum ContactStatus { unknown, pending, accepted, blocked, changed }
+///
+/// `requested` (FASE 5): se agregó **pidiendo** que la otra persona acepte (p. ej.
+/// al encontrarla por `@usuario`). Todavía no se verificó su identidad en
+/// persona, pero ya se puede conversar (no es una solicitud **entrante**).
+enum ContactStatus { unknown, pending, accepted, blocked, changed, requested }
 
 /// Vía por la que se incorporó un contacto.
-enum ContactSource { qr, code, direct }
+enum ContactSource { qr, code, direct, username }
 
 /// Tipo de contenido de un mensaje.
-enum MessageContentType { text, audio, image, video, document, contact }
+///
+/// Los valores 1..7 están **congelados** en el cableado
+/// (`messageContentTypeToWire`). C8.2 añade `call` (7): un mensaje **de
+/// control** para despertar una llamada con la app cerrada; **no** se muestra
+/// en el chat y su cuerpo es el descriptor de despertar (ver `call_wake.dart`).
+///
+/// T8 añade `receipt` (8): acuse de **entrega/lectura** (ver `message_receipt.dart`).
+/// Es también un mensaje de control: viaja cifrado como un sobre normal y **no**
+/// se muestra en el chat.
+///
+/// `profilePhoto` (FASE B) es un tipo **solo local**: clasifica un mensaje que
+/// transporta una foto de perfil (viaja marcada con `kProfilePhotoFileName`).
+/// **Nunca viaja como tal en el sobre** —en el cableado se codifica como
+/// `image` (3)— para no romper a versiones anteriores; el receptor lo reclasifica
+/// al vuelo leyendo el nombre del descriptor. Tenerlo como tipo propio permite
+/// que la lista de conversaciones lo **salte sin descifrar** su blob, como los
+/// mensajes de control, y que no sumen como no leídos.
+enum MessageContentType {
+  text,
+  audio,
+  image,
+  video,
+  document,
+  contact,
+  call,
+  receipt,
+  profilePhoto,
+}
 
 /// Estado lógico de un mensaje (modelo interno; la UI solo muestra ✓/✓✓).
 enum MessageState {

@@ -44,3 +44,12 @@ class QbolaPageRoute<T> extends MaterialPageRoute<T> {
   @override
   Duration get transitionDuration => QbolaDurations.normal;
 }
+
+/// Ruta de la **pantalla de llamada** (Fase C7.1).
+///
+/// Es una [QbolaPageRoute] **marcada**: el overlay global de llamada la
+/// reconoce para no dibujar la `MiniCallBar` encima de la propia pantalla.
+/// Toda apertura de `CallScreen` debe usar esta ruta.
+class CallPageRoute<T> extends QbolaPageRoute<T> {
+  CallPageRoute({required super.builder});
+}

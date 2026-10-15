@@ -1,0 +1,829 @@
+Y viendo cómo quedó en el teléfono, yo haría una pausa antes de las siluetas y aprovecharía esta base para convertir los archivos en una experiencia mucho más potente dentro de Qbolá.
+La dirección visual me gusta. Los sellos funcionan: PDF, APK y MP4 se reconocen inmediatamente y no parecen una copia directa de Telegram/WhatsApp.
+1. Primero: pequeños ajustes que haría al chat
+🔴 A. Quitar esos textos de diagnóstico
+En la captura aparecen arriba:
+290 ms · 0 B
+Vídeo Llamada Audio Texto
+
+Eso parece claramente información de desarrollo/debug.
+En producción no debería aparecer jamás. Si esos datos son útiles para pruebas, los dejaría detrás de:
+Ajustes → Avanzado → Diagnóstico
+
+o mediante --dart-define.
+Especialmente Vídeo / Llamada / Audio / Texto encima de una foto rompe bastante la jerarquía visual.
+🟢 B. Los archivos deberían ser "tocables" completos
+Ahora el usuario tiene:
+┌──────────────────────────────┐
+│ PDF   _Los datos cifrados... │ ↓
+│       18 KB · Abrir           │
+│                    13:42 ✓   │
+└──────────────────────────────┘
+
+Yo haría que tocar cualquier parte de la tarjeta abra el visor, no solamente el botón.
+El botón derecho quedaría para:
+- descargar cuando todavía no está local;
+- abrir cuando ya está disponible;
+- mostrar progreso mientras descarga.
+Así la interacción se siente mucho más natural.
+🟢 C. Diferenciar "descargar" de "abrir"
+Cuando el archivo todavía no está descargado:
+↓
+Cuando está descargado:
+↗ / abrir
+Y durante descarga:
+◌ 47 %
+Eso evita que el usuario tenga que preguntarse:
+"¿Ya lo tengo o todavía lo estoy bajando?"
+
+🟢 D. Mantendría el sello 44×44
+No lo aumentaría.
+En tu captura, el:
+PDF
+APK
+MP4
+
+de 44×44 tiene suficiente presencia.
+Si lo hacemos mucho más grande, el archivo empieza a dominar demasiado la conversación.
+2. Pero hay algo mucho más interesante: SÍ podemos crear lectores dentro de Qbolá
+Y creo que deberíamos hacerlo.
+Tu arquitectura actual lo permite especialmente bien porque el archivo ya tiene este flujo:
+Archivo cifrado
+      ↓
+Supabase Storage privado
+      ↓
+descarga bajo demanda
+      ↓
+descifrado local
+      ↓
+bytes
+      ↓
+visor Qbolá
+
+No necesitamos cambiar el protocolo de mensajes.
+El descriptor sigue diciendo:
+id
+name
+mimeType
+size
+key
+nonce
+
+Y la aplicación decide:
+mimeType / extensión
+        ↓
+FileVisual
+        ↓
+FileViewer
+
+Eso es perfecto.
+3. Yo crearía un QbolaFileViewer
+En vez de que cada tipo de archivo tenga su propia lógica dispersa:
+FileViewer
+   │
+   ├── ImageViewer
+   ├── VideoViewer
+   ├── AudioPlayer
+   ├── PdfViewer
+   ├── TextViewer
+   ├── CodeViewer
+   └── DocumentViewer
+
+El usuario simplemente toca:
+📄 manual.pdf
+
+y Qbolá decide automáticamente qué visor utilizar.
+4. Los visores que sí implementaría
+🖼️ Imágenes
+Esto ya lo tienes parcialmente.
+Pero lo llevaría a:
+- pantalla completa;
+- zoom con pinch;
+- doble toque para zoom;
+- desplazamiento;
+- cerrar con gesto;
+- información del archivo;
+- compartir/reenvío posteriormente.
+Y mantendría la miniatura en el chat.
+5. 🎬 Vídeos — sí, totalmente
+Este sería uno de los primeros que implementaría.
+En lugar de:
+┌──────────────────────┐
+│ MP4                  │
+│ VID-20261006...      │
+│ 2.8 MB · Ver vídeo   │
+└──────────────────────┘
+
+posteriormente podríamos tener:
+┌────────────────────────────┐
+│                            │
+│       MINIATURA VIDEO      │
+│             ▶              │
+│                            │
+└────────────────────────────┘
+VID-20261006-WA0108.mp4
+2.8 MB
+
+Y al tocarlo:
+┌─────────────────────────────┐
+│ ←                       ⋮   │
+│                             │
+│                             │
+│          ▶ VIDEO            │
+│                             │
+│                             │
+│ ━━━━━━━━━━━━━━━━━━━━━━━     │
+│ 00:13                 01:24 │
+│                             │
+│       ◀  ▶  ▶              │
+└─────────────────────────────┘
+
+Con:
+- play/pause;
+- seek;
+- volumen;
+- pantalla completa;
+- orientación horizontal;
+- progreso;
+- reproducción local;
+- descarga bajo demanda.
+Y no necesitamos modificar el protocolo.
+6. 🎵 MP3 / WAV / M4A — reproductor interno
+Esto también lo haría.
+Actualmente:
+MP3 · Reproducir
+
+abre el reproductor del sistema.
+Yo lo cambiaría progresivamente por:
+┌──────────────────────────────────┐
+│ 🟣  MP3                          │
+│                                  │
+│ ▶  ███████░░░░░░░░  01:24       │
+│                                  │
+│ música.mp3              4.8 MB   │
+└──────────────────────────────────┘
+
+Y al tocar:
+reproducir dentro de Qbolá.
+Además, esto es importante:
+No mezclarlo con las notas de voz.
+Mantendría:
+AudioMessageBubble
+     ↓
+nota de voz
+
+separado de:
+FileMessageBubble
+     ↓
+MP3 / WAV / M4A
+
+Como ya decidimos.
+7. 📕 PDF — este sí merece un lector propio
+Aquí podemos hacer algo bastante bueno.
+Al tocar:
+manual.pdf
+
+abrir:
+┌─────────────────────────────┐
+│ ←  manual.pdf          ⋮    │
+├─────────────────────────────┤
+│                             │
+│          PÁGINA 1           │
+│                             │
+│                             │
+│                             │
+├─────────────────────────────┤
+│ 1 / 18        −   +   🔍    │
+└─────────────────────────────┘
+
+Funciones iniciales:
+- scroll vertical;
+- zoom;
+- página actual;
+- saltar a página;
+- búsqueda;
+- modo oscuro opcional;
+- abrir desde chat;
+- descarga bajo demanda;
+- compartir/reenviar posteriormente.
+Esto haría que enviar documentos en Qbolá sea muchísimo más útil.
+8. 📝 TXT / JSON / código
+Este es relativamente sencillo y puede quedar muy bien.
+Por ejemplo:
+config.json
+
+abre un lector:
+┌──────────────────────────────┐
+│ ← config.json                │
+├──────────────────────────────┤
+│ {                            │
+│   "version": "1.0",          │
+│   "enabled": true,           │
+│   ...                        │
+│ }                            │
+└──────────────────────────────┘
+
+Podríamos agregar:
+- fuente monoespaciada;
+- números de línea;
+- búsqueda;
+- copiar;
+- compartir;
+- detección de lenguaje;
+- resaltado de sintaxis posteriormente.
+9. 📊 Word / Excel / PowerPoint
+Aquí pondría una pequeña diferencia.
+Sí se puede visualizar dentro de la app, pero es considerablemente más complejo que PDF, imagen o vídeo.
+No intentaría desarrollar nosotros mismos un motor DOCX/XLSX/PPTX desde cero.
+Para estos formatos estudiaría una estrategia de visor compatible con Flutter/native.
+La experiencia sería:
+DOCX
+ ↓
+visor Qbolá
+
+XLSX
+ ↓
+visor Qbolá
+
+PPTX
+ ↓
+visor Qbolá
+
+Pero los dejaría después de PDF.
+10. 📦 ZIP / RAR / 7Z
+Aquí haría algo diferente.
+No necesitamos "abrir" el archivo como documento.
+Podemos mostrar:
+┌──────────────────────────────┐
+│ 🟡 ZIP                       │
+│                              │
+│ proyecto-qbola.zip           │
+│ 48.2 MB                      │
+│                              │
+│         Ver contenido        │
+└──────────────────────────────┘
+
+Y eventualmente:
+proyecto-qbola.zip
+
+📁 lib/
+📁 android/
+📁 test/
+📄 pubspec.yaml
+📄 README.md
+
+sin descomprimir automáticamente.
+Eso además es mejor desde el punto de vista de seguridad.
+11. 📱 APK
+Este es interesante para Qbolá.
+Actualmente:
+APK
+qbola-update-arm64.apk
+49 MB · Instalar
+
+Está bastante bien.
+Al tocarlo podríamos abrir:
+Qbolá APK Viewer
+
+┌───────────────────────┐
+│        APK            │
+│                       │
+│ qbola-update-arm64    │
+│ 49 MB                 │
+│                       │
+│ Android application   │
+│                       │
+│          Instalar     │
+└───────────────────────┘
+
+Pero no intentaría instalarlo silenciosamente.
+Android debe seguir mostrando su flujo de instalación y sus permisos/advertencias.
+12. SVG
+Este merece tratamiento especial.
+Si recibimos:
+logo.svg
+
+yo intentaría mostrar:
+En el chat
+una miniatura renderizada del SVG.
+Al abrir
+visor con:
+- zoom;
+- fondo claro/oscuro;
+- dimensiones;
+- copiar/compartir;
+- guardar posteriormente.
+Así SVG se siente más como imagen/vector que como "documento".
+13. Y aquí aparece una idea que me gusta mucho para Qbolá
+No pensaría solamente en:
+"FileMessageBubble"
+
+Pensaría en:
+Qbolá File Experience
+
+Porque terminaríamos teniendo:
+                    Archivo
+                       │
+              MIME + extensión
+                       │
+                FileVisual
+                       │
+        ┌──────────────┼──────────────┐
+        │              │              │
+      Chat          Preview         Viewer
+        │              │              │
+      sello        miniatura      pantalla completa
+
+Y esto no modifica tu protocolo.
+14. Orden en que yo lo implementaría
+No intentaría hacer 10 visores de una vez.
+Fase FV1
+Base del visor
+FileViewerRouter
+FileViewer
+FileViewerState
+
+Y navegación desde FileMessageBubble.
+FV2
+🖼️ Imagen
+🎬 Vídeo
+🎵 Audio
+FV3
+📕 PDF
+FV4
+📝 TXT / JSON / código
+FV5
+📊 DOCX / XLSX / PPTX
+FV6
+📦 ZIP / RAR / 7Z
+FV7
+📱 APK
+FV8
+🖼️ SVG
+Y solamente después:
+FV9
+✨ Siluetas v1.1
+15. También mejoraría la pantalla de conversaciones
+La segunda captura está bastante limpia, pero le falta información útil.
+Ahora:
+emulador
+VID-20261006-WA0108.mp4
+                         13:57
+
+Yo haría:
+┌────────────────────────────────────┐
+│ EM   emulador                 13:57│
+│      🎬 VID-20261006-WA0108.mp4   │
+│                           ✓        │
+└────────────────────────────────────┘
+
+Y según el último mensaje:
+🎤 Mensaje de voz
+📄 documento.pdf
+🎬 Vídeo
+🖼️ Foto
+📎 archivo.zip
+📍 Ubicación
+👤 Contacto
+
+No mostraría colores enormes aquí. El color puede aparecer como un pequeño indicador/acento, pero la lista de conversaciones debe mantenerse tranquila.
+Y una mejora que considero importante
+Mensajes no leídos
+Ahora la conversación no parece tener una señal clara de unread.
+Yo incorporaría:
+emulador
+Nuevo mensaje...
+                       3
+
+con un pequeño badge.
+Y:
+- conversación no leída → nombre más fuerte;
+- última línea más fuerte;
+- contador;
+- marcar como leído al entrar.
+Eso va a mejorar muchísimo la sensación de "mensajería real".
+Mi recomendación concreta
+No seguiría todavía con las siluetas.
+Congelaría lo que ya tienes como File Visual v1 y abriría una nueva fase:
+FV1 — Qbolá File Viewer Foundation
+
+Primero construiríamos el router + contrato del visor, sin implementar todavía todos los formatos.
+Después:
+Imagen → vídeo → audio → PDF → texto/código → Office → archivos especiales.
+Y sí: todo esto puede funcionar dentro de Qbolá, manteniendo el cifrado actual. El archivo se descarga y descifra localmente; el visor recibe esos bytes/archivo temporal y nunca necesita conocer la clave ni hablar directamente con Supabase.
+Además, esto encaja muy bien con lo que ya tienes: no necesitamos tocar el protocolo MessageContentType ni inventar tipos nuevos para PDF, APK, MP3, etc. El mimeType + extensión que acabamos de implementar es precisamente la base correcta para hacerlo.
+
+
+
+
+
+
+    
+
+
+
+
+
+
+
+
+Y eso nos avanza para poder importar emojis y stikers de Telegram de forma más fácil , de la galería , y los más comunes de android los emojis amarillitos 
+En un futuro q los puedan crear
+
+
+
+
+
+ 
+
+
+
+
+
+
+Exactamente. De hecho, la capa de archivos/medios que estamos diseñando nos deja una base muy buena para construir después el sistema de emojis y stickers de Qbolá.
+Yo lo separaría en tres niveles.
+1. 😊 Emojis normales de Android
+Estos no deberíamos reinventarlos.
+Cuando el usuario toca 😀 en Qbolá, podemos aprovechar el selector de emojis del teclado/sistema y recibir el carácter Unicode:
+😀 😂 ❤️ 👍 🐶 🐱 🔥 🎉
+
+Eso tiene una ventaja enorme:
+- no necesitamos almacenar imágenes;
+- no necesitamos descargar paquetes;
+- funciona entre Android/iOS;
+- el receptor ve el emoji con el diseño de su propio sistema;
+- podemos soportar emojis nuevos cuando el sistema los soporte.
+Y podríamos hacer que los emojis enviados solos tengan una presentación especial:
+        😂
+
+más grande que un emoji dentro de:
+jajaja 😂
+
+Eso le daría bastante personalidad a Qbolá.
+2. 🧩 Stickers personalizados
+Aquí sí entra directamente lo que estamos construyendo ahora.
+Podríamos tener:
+Qbolá
+├── Emojis
+│   └── Unicode / sistema
+│
+└── Stickers
+    ├── Qbolá
+    ├── Mis stickers
+    ├── Favoritos
+    ├── Importados
+    └── Packs
+
+Y cada sticker podría ser:
+PNG
+WEBP
+GIF
+WEBM
+SVG
+
+dependiendo de lo que decidamos soportar.
+La infraestructura de archivos nos ayuda porque ya estamos resolviendo:
+archivo
+   ↓
+MIME
+   ↓
+clasificación
+   ↓
+preview
+   ↓
+visor
+
+El sticker sería simplemente otra experiencia especializada encima de esa misma base.
+3. 📥 Importar stickers desde la galería
+Esto sería bastante fácil de incorporar posteriormente.
+Por ejemplo:
+Stickers → + → Importar desde galería
+Seleccionas:
+😂.webp
+🤣.png
+🐶.webp
+
+Qbolá los convierte/normaliza si hace falta y crea:
+📦 Mi pack
+
+😂
+🤣
+🐶
+❤️
+🔥
+
+Luego:
+Agregar a Qbolá
+Y listo.
+4. Telegram: sí, podemos pensar en importación
+Aquí haría algo todavía más interesante.
+En vez de que el usuario tenga que guardar sticker por sticker:
+Telegram
+   ↓
+Exportar/compartir
+   ↓
+Qbolá
+   ↓
+Importar pack
+
+Qbolá podría reconocer los archivos compatibles y construir automáticamente un pack.
+Por ejemplo:
+📦 Pack importado
+
+Nombre: Memes 😂
+Stickers: 47
+
+[Cancelar]       [Importar]
+
+Y después:
+Mis stickers
+────────────────
+
+😂  🤣  😭  🗿
+🔥  ❤️  🐶  💀
+
+Importante
+No asumiría que todos los stickers de Telegram son simplemente imágenes. Hay stickers estáticos y animados con formatos distintos. Por eso precisamente conviene que nuestro sistema de medios tenga un Media/Asset Resolver capaz de distinguir:
+static image
+animated image
+video sticker
+vector asset
+
+Eso encaja perfectamente con el trabajo que estamos haciendo ahora.
+5. ⭐ Y hay algo todavía mejor: packs propios de Qbolá
+Yo no haría que los stickers fueran solamente archivos sueltos.
+Crearía conceptualmente:
+StickerPack
+
+con:
+id
+name
+author
+cover
+stickers[]
+createdAt
+
+y cada sticker:
+Sticker
+├── id
+├── packId
+├── asset
+├── type
+├── emoji
+└── metadata
+
+Entonces podríamos tener:
+Mis favoritos
+❤️ 😂 🔥
+Recientes
+los últimos utilizados.
+Mis packs
+📦 Memes
+📦 Familia
+📦 Animales
+📦 Trabajo
+Packs de Qbolá
+📦 Qbolá Originals
+📦 Reacciones
+📦 Uruguay 🇺🇾
+📦 etc.
+6. 🚀 Y ahí llegamos a tu última idea: crearlos
+Sí.
+Y yo dejaría preparada la arquitectura desde ahora, aunque no implementemos el creador todavía.
+En el futuro:
+Stickers
+    +
+    ↓
+Crear sticker
+    ↓
+📷 Cámara
+🖼️ Galería
+📁 Archivo
+✏️ Dibujar
+🤖 Crear con IA   ← futuro
+
+Y podríamos permitir:
+Recortar
+     👤
+   ┌─────┐
+   │     │
+   └─────┘
+
+Quitar fondo
+Dibujar encima
+Texto
+😂 NO PUEDE SER
+
+Emoji
+Contorno
+Sombra
+Animación
+Y finalmente:
+┌─────────────────────────┐
+│ Crear pack              │
+│                         │
+│ 😂  🤣  😭  🔥         │
+│                         │
+│ Nombre: Mis memes       │
+│                         │
+│       Crear             │
+└─────────────────────────┘
+
+7. 🤖 Y la IA puede llegar después
+Esto me parece especialmente interesante para Qbolá.
+Podríamos tener:
+Crear sticker
+
+Describe tu sticker:
+
+"Un perro sorprendido diciendo
+NO PUEDE SER"
+
+Y generar el recurso.
+Pero eso lo dejaría bastante más adelante. Primero necesitamos que el sistema de stickers manual funcione perfectamente.
+8. Lo que haría ahora
+No metería todavía "Stickers" dentro de la fase de lectores.
+Pero sí haría una decisión arquitectónica importante:
+Congelar una capa común
+QbolaMedia
+       │
+       ├── Image
+       ├── Video
+       ├── Audio
+       ├── Document
+       ├── Sticker
+       └── FutureMedia...
+
+Y:
+QbolaFileViewer
+       │
+       ├── ImageViewer
+       ├── VideoViewer
+       ├── AudioViewer
+       ├── PdfViewer
+       └── ...
+
+mientras que:
+QbolaStickerEngine
+       │
+       ├── StickerRenderer
+       ├── StickerPack
+       ├── StickerPicker
+       ├── Importer
+       └── Favorites
+
+se construye después.
+Así no mezclamos stickers con archivos normales, pero aprovechamos la misma infraestructura criptográfica, almacenamiento local, descifrado, MIME, previews y gestión de medios.
+Mi recomendación de roadmap quedaría:
+Fase	Función
+FV1	Base FileViewerRouter
+FV2	🖼️ Imagen + 🎬 vídeo + 🎵 audio
+FV3	📕 PDF
+FV4	📝 TXT/JSON/código
+FV5	Office
+FV6	ZIP/RAR
+FV7	APK/SVG
+ST1	😊 Emojis Unicode + picker
+ST2	🧩 Stickers desde galería
+ST3	📥 Importación de packs
+ST4	⭐ Favoritos/recientes/packs
+ST5	✏️ Crear stickers
+ST6	🤖 Creación con IA
+
+
+Y una cosa que sí congelaría desde ya: los stickers no deberían convertirse en MessageContentType.document. Aunque por debajo sean archivos cifrados, a nivel de experiencia de usuario deben ser un tipo de contenido propio cuando llegue ST1/ST2. Eso nos permitirá que un sticker aparezca como sticker, no como una tarjeta WEBP · 82 KB · Abrir.
+Ahí Qbolá puede empezar a tener una identidad visual propia bastante fuerte.
+
+
+
+
+
+
+    
+
+
+
+
+
+
+
+
+Listo y verificado en pantalla (emulador). El árbol de accesibilidad del chat con "yersey" muestra:
+- …GalleryVault… .pdf + glifo PDF + 18 KB · Abrir (sello rojo)
+- qbola-update-arm64.apk + glifo APK + 49 MB · Instalar (sello turquesa) ×2
+- VID-20261006-WA0108.mp4 + glifo MP4 + 2.8 MB · Ver vídeo (sello frambuesa)
+- la foto, en carril lienzo (sin glifo)
+- y ya no aparece el HUD de diagnóstico ✓
+Ajustes del chat
+	Qué hice
+A	El HUD (ms · B + Vídeo/Llamada/Audio/Texto) ahora está detrás de Ajustes → Avanzado → Diagnóstico (nuevo SettingsController.networkHud, apagado por defecto). En app.dart solo se monta si está activo.
+B	La tarjeta ya abría completa al toque; se mantiene.
+C	El icono de estado ahora distingue: descargar (no local) · progreso (spinner) · abrir (ya disponible) · reintentar (error).
+D	Sello 44×44 sin cambios.
+
+
+Nota honesta: el % numérico de progreso no es posible todavía porque storage.download() de Supabase no expone progreso (baja el archivo entero). Queda como spinner indeterminado; para % real hay que hacer la descarga por streaming (encaja bien en FV2).
+FV1 — Qbolá File Viewer Foundation
+- file_viewer.dart — FileViewerArgs, contrato FileViewer, FileViewerRouter y FileViewerScope.
+- system_file_viewer.dart — SystemFileViewer (el comportamiento histórico: temporal + abrir con el sistema) y buildQbolaFileViewers(), el único lugar donde se registran los visores.
+- La burbuja ya no conoce formatos: descarga/descifra, gestiona su estado y delega en el router. El router se publica en app.dart.
+Registrar un visor nuevo = agregarlo a la lista de buildQbolaFileViewers(); nada más cambia.
+Verificación
+flutter analyze limpio · 441 tests en verde (19 nuevos de UI: resolver, burbuja y router). Instalado en el emulador (el teléfono se desconectó del USB a mitad; el emulador volvió a levantar).
+Próximo paso sugerido
+FV2: ImageViewer (pantalla completa + zoom/gestos) → VideoViewer → AudioPlayer (sin mezclar con notas de voz, mostrando el % real vía descarga por streaming). Después PDF (FV3) y texto/código (FV4).
+¿Arranco con FV2 (imagen + vídeo + audio), o preferís que antes sume la mejora de la lista de conversaciones (preview por tipo + badge de no leídos) que planteaste?
+
+
+
+
+
+
+
+ 
+
+
+
+
+
+
+Yo arrancaría con FV2: imagen + vídeo + audio. No haría todavía la lista de conversaciones.
+La razón es que acabamos de conseguir algo importante: FV1 ya separó correctamente la burbuja del sistema de visualización. Conviene aprovechar ese punto y completar la primera experiencia de medios antes de abrir otra línea de UI.
+Orden exacto de FV2
+1. 🖼️ ImageViewer
+- pantalla completa;
+- pinch-to-zoom;
+- doble toque;
+- arrastre cuando hay zoom;
+- cerrar con gesto/botón;
+- fondo oscuro;
+- nombre del archivo y acciones discretas;
+- reutilizar el archivo ya descifrado/local cuando exista;
+- no descargar nuevamente si ya está disponible.
+2. 🎬 VideoViewer
+- reproducción interna;
+- play/pause;
+- seek;
+- barra de progreso;
+- volumen;
+- pantalla completa;
+- rotación/orientación;
+- controles que desaparecen automáticamente;
+- reutilizar el archivo local;
+- nada de reproductor externo.
+3. 🎵 AudioPlayer
+- MP3/WAV/M4A/etc.;
+- reproducción interna;
+- progreso;
+- duración;
+- play/pause;
+- seek;
+- volumen;
+- información del archivo;
+- mantenerlo completamente separado de AudioMessageBubble/notas de voz.
+Y aquí haría una corrección importante al plan
+No intentaría implementar el % real de descarga antes de tener claro cómo será el transporte de archivos.
+Primero:
+FV2
+  ↓
+descarga
+  ↓
+archivo local temporal
+  ↓
+descifrado
+  ↓
+visor/reproductor
+
+Después podemos reemplazar:
+Supabase storage.download()
+
+por un mecanismo de streaming/progreso que permita:
+0% ━━━━━━━━━░░░░ 67%
+
+sin cambiar el contrato del FileViewer.
+Eso evita meter complejidad de red dentro del visor.
+Después de FV2: FV3
+Ahí sí:
+📕 PDF Viewer
+Y después:
+FV4 → TXT/JSON/código
+Con esto Qbolá empezaría a comportarse como una aplicación de mensajería que consume los archivos dentro de la propia aplicación, que es exactamente hacia donde queremos llevarla.
+La lista de conversaciones la dejaría para después de FV2
+Porque una vez tengamos los visores podremos diseñar correctamente el preview:
+🖼️ Foto
+🎬 Vídeo
+🎵 Audio
+📄 PDF
+📱 APK
+📎 Archivo
+🧩 Sticker
+
+y no tendremos que volver a modificarla cuando aparezcan los nuevos tipos.
+Decisión congelada:
+🔒 Ahora → FV2: ImageViewer + VideoViewer + AudioPlayer.
+🚫 No siluetas todavía.
+🚫 No lista de conversaciones todavía.
+📕 PDF queda inmediatamente después como FV3.
+
+Y mantendría la regla que ya establecimos: cada cambio de código incrementa versión/build y actualiza CHANGELOG.md.

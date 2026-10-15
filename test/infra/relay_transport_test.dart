@@ -6,6 +6,7 @@ import 'package:qbola/domain/models/enums.dart';
 import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/received_envelope.dart';
 import 'package:qbola/domain/models/transport.dart';
 import 'package:qbola/domain/models/value_types.dart';
 import 'package:qbola/infra/transport/in_memory_relay.dart';
@@ -121,7 +122,9 @@ void main() {
       await b.transport.start();
 
       final received = Completer<Envelope>();
-      final subscription = b.transport.incoming.listen(received.complete);
+      final subscription = b.transport.incoming.listen(
+        (ReceivedEnvelope r) => received.complete(r.envelope),
+      );
 
       final envelope = _envelope(to: 'B');
       final result = await a.transport.send(

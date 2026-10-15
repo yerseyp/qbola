@@ -1,10 +1,17 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:qbola/app/conversations_controller.dart';
 import 'package:qbola/app/onboarding_controller.dart';
+import 'package:qbola/app/presence_controller.dart';
+import 'package:qbola/app/release_controller.dart';
 import 'package:qbola/app/settings_controller.dart';
+import 'package:qbola/domain/models/app_release.dart';
 import 'package:qbola/domain/models/contact.dart';
 import 'package:qbola/domain/models/enums.dart';
 import 'package:qbola/ui/chat/chat_screen.dart';
+import 'package:qbola/ui/chat/qbola_news_screen.dart';
+import 'package:qbola/ui/components/chat_preview.dart';
 import 'package:qbola/ui/components/list_tiles.dart';
 import 'package:qbola/ui/components/qbola_empty_state.dart';
 import 'package:qbola/ui/components/qbola_search_field.dart';
@@ -21,11 +28,15 @@ class ChatsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.conversations,
+    required this.releases,
     required this.onOpenContacts,
   });
 
   final OnboardingController controller;
   final ConversationsController conversations;
+
+  /// Novedades/versiones publicadas de Qbolá (conversación oficial «Qbolá»).
+  final ReleaseController releases;
 
   /// Cambia a la pestaña Contactos (desde el menú de tres puntos).
   final VoidCallback onOpenContacts;
@@ -95,12 +106,37 @@ class _ChatsScreenState extends State<ChatsScreen> {
           )
           .toList();
 
+  /// Vista previa del último mensaje para la lista.
+  ///
+  /// Con la previsualización desactivada se muestra un texto neutro (no se
+  /// filtra ni se expone el contenido).
+  String _previewOf(ContactConversation conversation, bool showPreview) {
+    if (!showPreview) {
+      return 'Mensaje';
+    }
+    final List<ChatMessage> messages = conversation.messages;
+    return messages.isEmpty
+        ? 'Sin mensajes todavía'
+        : chatMessagePreview(messages.last);
+  }
+
+  /// Imagen del avatar de [contact] si ya se recibió su foto de perfil.
+  ImageProvider<Object>? _avatarOf(Contact contact) {
+    final Uint8List? bytes = widget.controller.profilePhoto.contactPhoto(
+      contact.id.value,
+    );
+    return bytes == null ? null : MemoryImage(bytes);
+  }
+
   /// Fila de conversación (o solicitud): abre el chat correspondiente.
   Widget _chatTile(ContactConversation conversation, bool showPreview) {
     final DateTime? last = conversation.lastMessageAt;
+    final PresenceController? presence = PresenceScope.controllerOf(context);
     return QbolaChatTile(
       name: conversation.contact.alias.value,
-      preview: showPreview ? conversation.preview : 'Mensaje',
+      avatarImage: _avatarOf(conversation.contact),
+      isOnline: presence?.isOnline(conversation.contact) ?? false,
+      preview: _previewOf(conversation, showPreview),
       time: last == null ? null : _clockTime(last),
       unreadCount: conversation.unread,
       onTap: () => Navigator.of(context).push(
@@ -110,6 +146,22 @@ class _ChatsScreenState extends State<ChatsScreen> {
             conversations: widget.conversations,
             onboarding: widget.controller,
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Fila fija de la conversación oficial **«Qbolá»**: novedades y
+  /// actualizaciones. Siempre disponible (no es un contacto E2E).
+  Widget _newsTile() {
+    final AppRelease? latest = widget.releases.latest;
+    return QbolaChatTile(
+      name: 'Qbolá',
+      preview: latest == null ? 'Novedades y actualizaciones' : latest.title,
+      unreadCount: widget.releases.hasUpdate ? 1 : 0,
+      onTap: () => Navigator.of(context).push(
+        QbolaPageRoute<void>(
+          builder: (_) => QbolaNewsScreen(releases: widget.releases),
         ),
       ),
     );
@@ -228,11 +280,20 @@ class _ChatsScreenState extends State<ChatsScreen> {
               onChanged: (String value) => setState(() => _query = value),
             ),
           ),
+          // Conversación oficial «Qbolá», siempre disponible. Se oculta solo
+          // mientras se busca (no es una conversación).
+          if (_query.trim().isEmpty)
+            ListenableBuilder(
+              listenable: widget.releases,
+              builder: (BuildContext context, Widget? _) => _newsTile(),
+            ),
           Expanded(
             child: ListenableBuilder(
-              listenable: Listenable.merge(<Listenable>[
+              listenable: Listenable.merge(<Listenable?>[
                 widget.conversations,
                 widget.controller,
+                widget.controller.profilePhoto,
+                PresenceScope.controllerOf(context),
               ]),
               builder: (BuildContext context, Widget? _) {
                 final bool hasAny =
@@ -265,21 +326,27 @@ class _ChatsScreenState extends State<ChatsScreen> {
                         'No hay conversaciones que coincidan con la búsqueda.',
                   );
                 }
-                return ListView(
+                // PE2: lista **virtualizada** (solo se construyen las filas
+                // visibles); antes se materializaban todos los tiles de golpe.
+                final List<_ChatRow> rows = <_ChatRow>[
+                  if (requests.isNotEmpty) const _ChatRow.header('Solicitudes'),
+                  for (final ContactConversation request in requests)
+                    _ChatRow.tile(request),
+                  if (requests.isNotEmpty && items.isNotEmpty)
+                    const _ChatRow.header('Chats'),
+                  for (final ContactConversation item in items)
+                    _ChatRow.tile(item),
+                ];
+                return ListView.builder(
                   padding: const EdgeInsets.only(top: QbolaSpacing.xs),
-                  children: <Widget>[
-                    if (requests.isNotEmpty) ...<Widget>[
-                      const QbolaSectionHeader(title: 'Solicitudes'),
-                      for (final ContactConversation request in requests)
-                        _chatTile(request, showPreview),
-                    ],
-                    if (items.isNotEmpty) ...<Widget>[
-                      if (requests.isNotEmpty)
-                        const QbolaSectionHeader(title: 'Chats'),
-                      for (final ContactConversation item in items)
-                        _chatTile(item, showPreview),
-                    ],
-                  ],
+                  itemCount: rows.length,
+                  itemBuilder: (BuildContext context, int index) {
+                    final _ChatRow row = rows[index];
+                    final String? title = row.title;
+                    return title == null
+                        ? _chatTile(row.conversation!, showPreview)
+                        : QbolaSectionHeader(title: title);
+                  },
                 );
               },
             ),
@@ -294,3 +361,19 @@ class _ChatsScreenState extends State<ChatsScreen> {
 String _clockTime(DateTime instant) =>
     '${instant.hour.toString().padLeft(2, '0')}:'
     '${instant.minute.toString().padLeft(2, '0')}';
+
+/// Fila de la lista de chats (PE2): encabezado de sección o tile.
+///
+/// Permite `ListView.builder` (virtualizado) sobre una secuencia mixta de
+/// encabezados y conversaciones.
+final class _ChatRow {
+  const _ChatRow._(this.title, this.conversation);
+
+  const _ChatRow.header(String title) : this._(title, null);
+
+  const _ChatRow.tile(ContactConversation conversation)
+    : this._(null, conversation);
+
+  final String? title;
+  final ContactConversation? conversation;
+}

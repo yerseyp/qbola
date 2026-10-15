@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:qbola/app/conversations_controller.dart';
 import 'package:qbola/app/onboarding_controller.dart';
+import 'package:qbola/app/presence_controller.dart';
 import 'package:qbola/domain/models/contact.dart';
 import 'package:qbola/ui/chat/chat_screen.dart';
 import 'package:qbola/ui/components/list_tiles.dart';
@@ -37,9 +41,33 @@ class _ContactsScreenState extends State<ContactsScreen> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    // FASE B: carga las fotos de perfil recibidas para mostrarlas en la lista.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      for (final Contact contact in widget.controller.contacts) {
+        unawaited(
+          widget.controller.profilePhoto.loadContactPhoto(contact.id.value),
+        );
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  /// Imagen del avatar de [contact] si ya se recibió su foto de perfil.
+  ImageProvider<Object>? _avatarOf(Contact contact) {
+    final Uint8List? bytes = widget.controller.profilePhoto.contactPhoto(
+      contact.id.value,
+    );
+    return bytes == null ? null : MemoryImage(bytes);
   }
 
   List<Contact> get _filtered {
@@ -139,15 +167,27 @@ class _ContactsScreenState extends State<ContactsScreen> {
                     title: 'Sin resultados',
                     message: 'No hay contactos que coincidan con la búsqueda.',
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(top: QbolaSpacing.xs),
-                    itemCount: filtered.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      final Contact contact = filtered[index];
-                      return QbolaContactTile(
-                        name: contact.alias.value,
-                        verification: identityStateOf(contact),
-                        onTap: () => _openChat(contact),
+                : ListenableBuilder(
+                    listenable: Listenable.merge(<Listenable?>[
+                      widget.controller.profilePhoto,
+                      PresenceScope.controllerOf(context),
+                    ]),
+                    builder: (BuildContext context, Widget? _) {
+                      final PresenceController? presence =
+                          PresenceScope.controllerOf(context);
+                      return ListView.builder(
+                        padding: const EdgeInsets.only(top: QbolaSpacing.xs),
+                        itemCount: filtered.length,
+                        itemBuilder: (BuildContext context, int index) {
+                          final Contact contact = filtered[index];
+                          return QbolaContactTile(
+                            name: contact.alias.value,
+                            verification: listIdentityStateOf(contact),
+                            avatarImage: _avatarOf(contact),
+                            isOnline: presence?.isOnline(contact) ?? false,
+                            onTap: () => _openChat(contact),
+                          );
+                        },
                       );
                     },
                   ),

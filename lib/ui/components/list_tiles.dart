@@ -132,6 +132,10 @@ class QbolaChatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    // Una conversación con mensajes sin leer se lee "más fuerte": nombre y
+    // última línea en negrita y a color pleno, para que destaque sin recurrir
+    // a colores estridentes.
+    final bool unread = unreadCount > 0;
 
     return QbolaListTile(
       onTap: onTap,
@@ -145,13 +149,18 @@ class QbolaChatTile extends StatelessWidget {
         name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: textTheme.titleMedium,
+        style: textTheme.titleMedium?.copyWith(
+          fontWeight: unread ? FontWeight.w700 : null,
+        ),
       ),
       subtitle: Text(
         preview,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+        style: textTheme.bodyMedium?.copyWith(
+          color: unread ? scheme.onSurface : scheme.onSurfaceVariant,
+          fontWeight: unread ? FontWeight.w600 : null,
+        ),
       ),
       trailing: Column(
         mainAxisSize: MainAxisSize.min,
@@ -161,7 +170,8 @@ class QbolaChatTile extends StatelessWidget {
             Text(
               time!,
               style: textTheme.labelSmall?.copyWith(
-                color: unreadCount > 0 ? scheme.primary : scheme.onSurfaceVariant,
+                color: unread ? scheme.primary : scheme.onSurfaceVariant,
+                fontWeight: unread ? FontWeight.w700 : null,
               ),
             ),
           if (unreadCount > 0) ...<Widget>[
@@ -182,6 +192,7 @@ class QbolaContactTile extends StatelessWidget {
     this.verification,
     this.subtitle,
     this.avatarImage,
+    this.isOnline = false,
     this.onTap,
   });
 
@@ -197,6 +208,9 @@ class QbolaContactTile extends StatelessWidget {
   /// Imagen opcional del avatar.
   final ImageProvider<Object>? avatarImage;
 
+  /// Muestra el punto de presencia en línea sobre el avatar.
+  final bool isOnline;
+
   /// Acción al tocar.
   final VoidCallback? onTap;
 
@@ -208,7 +222,12 @@ class QbolaContactTile extends StatelessWidget {
 
     return QbolaListTile(
       onTap: onTap,
-      leading: QbolaAvatar(label: name, image: avatarImage),
+      leading: QbolaAvatar(
+        label: name,
+        image: avatarImage,
+        showPresence: isOnline,
+        isOnline: isOnline,
+      ),
       title: Text(
         name,
         maxLines: 1,

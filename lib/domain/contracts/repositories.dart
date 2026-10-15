@@ -54,6 +54,10 @@ abstract class MessageRepository {
 
   /// Elimina todos los mensajes de una conversación (vaciar/eliminar chat).
   Future<void> deleteByConversation(ConversationId conversationId);
+
+  /// Elimina un mensaje concreto (p. ej. la limpieza de fotos de perfil ya
+  /// absorbidas como avatar, que no son mensajes de chat).
+  Future<void> deleteById(MessageId id);
 }
 
 /// Persistencia de la cola de salida.
@@ -71,8 +75,18 @@ abstract class OutboxRepository {
   /// Entradas ya **expiradas** en [now] (no accionables; para depurarlas).
   Future<List<OutboxEntry>> expired(DateTime now, {int limit});
 
+  /// Entradas **en espera de reintento** (`retryWait`), sin filtrar por tiempo.
+  /// Sirve para reanudarlas de inmediato al recuperar la conexión.
+  Future<List<OutboxEntry>> retries({int limit});
+
   /// Entrada de [messageId], o `null` si no existe.
   Future<OutboxEntry?> findByMessageId(MessageId messageId);
+
+  /// **Todas** las entradas de una sola consulta (PE4).
+  ///
+  /// Permite resolver el estado de muchos mensajes sin una consulta por mensaje
+  /// (evita el N+1 al reconstruir conversaciones).
+  Future<List<OutboxEntry>> all();
 
   Future<void> update(OutboxEntry entry);
 

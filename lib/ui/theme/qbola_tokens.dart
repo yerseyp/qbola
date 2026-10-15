@@ -112,13 +112,55 @@ abstract final class QbolaSizes {
   static const double hairline = 1;
 
   /// Ancho máximo de una burbuja de chat (fracción del ancho disponible).
-  static const double bubbleMaxWidthFactor = 0.78;
+  static const double bubbleMaxWidthFactor = 0.82;
 
   /// Ancho máximo del contenido en pantallas anchas (tablet/escritorio).
   static const double contentMaxWidth = 560;
 
   /// Altura mínima de botones principales.
   static const double buttonHeight = 52;
+}
+
+/// Métricas de la conversación (UI compacta).
+///
+/// Se mantienen separadas de [QbolaSpacing]/[QbolaSizes] para compactar solo
+/// el chat sin alterar el resto de pantallas. Ver `docs/qbola-1-0-ui-ux.md`.
+abstract final class QbolaChat {
+  /// Radio de las esquinas "grandes" de una burbuja.
+  static const double bubbleRadius = 18;
+
+  /// Radio de la esquina "de cola" (la que da dirección).
+  static const double bubbleTailRadius = 6;
+
+  /// Padding horizontal interno de una burbuja.
+  static const double bubblePaddingH = 12;
+
+  /// Padding vertical interno de una burbuja (clave para ganar densidad).
+  static const double bubblePaddingV = 6;
+
+  /// Interlineado del texto de un mensaje (más ajustado que el del cuerpo).
+  static const double bubbleTextHeight = 1.3;
+
+  /// Separación horizontal entre el texto y su hora/checks.
+  static const double bubbleMetaGap = 6;
+
+  /// Separación entre mensajes consecutivos del **mismo** remitente.
+  static const double spacingSameSender = 3;
+
+  /// Separación entre mensajes de remitentes **distintos**.
+  static const double spacingOtherSender = 10;
+
+  /// Margen lateral de la lista de mensajes.
+  static const double listPaddingH = 12;
+
+  /// Margen vertical (inferior) de la lista de mensajes.
+  static const double listPaddingV = 8;
+
+  /// Alto del panel de emojis del compositor.
+  static const double emojiPanelHeight = 208;
+
+  /// Lado del botón circular de micrófono/enviar.
+  static const double composerActionSize = 44;
 }
 
 /// Duraciones de animación. Deliberadamente cortas: Qbolá se siente

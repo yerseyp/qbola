@@ -150,6 +150,7 @@ final class EnvelopeService {
     MessageId? replyTo,
     Uint8List? ephemeralSecretKey,
     Uint8List? nonce,
+    String envelopeKind = kEnvelopeKindMessage,
   }) {
     final created = (createdAt ?? _clock.now()).toUtc();
     final effectiveTtl = ttl ?? const Duration(seconds: kTtlDefaultSeconds);
@@ -229,6 +230,7 @@ final class EnvelopeService {
       hopLimit: effectiveHopLimit,
       ciphertext: ciphertext,
       signature: signature,
+      kind: envelopeKind,
     );
   }
 

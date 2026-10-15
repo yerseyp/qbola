@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Contenido propio de la **notificación de llamada** (Fase C7.3).
+     Se usa con `Notification.DecoratedCustomViewStyle`, así que el sistema pone
+     la cabecera (app + hora) y aquí van el nombre, el estado y los **botones**
+     (Silenciar / Colgar). Fondo oscuro propio para que el contraste sea el mismo
+     en tema claro y oscuro. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#10131A"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="16dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="10dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/call_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/call_state"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#B3FFFFFF"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/call_mute"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:background="@drawable/bg_call_button"
+        android:contentDescription="@string/call_action_mute"
+        android:scaleType="centerInside" />
+
+    <ImageButton
+        android:id="@+id/call_hold"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:background="@drawable/bg_call_button"
+        android:contentDescription="@string/call_action_hold"
+        android:scaleType="centerInside" />
+
+    <ImageButton
+        android:id="@+id/call_end"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:background="@drawable/bg_call_button"
+        android:contentDescription="@string/call_action_end"
+        android:scaleType="centerInside" />
+</LinearLayout>

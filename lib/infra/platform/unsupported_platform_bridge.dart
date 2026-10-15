@@ -32,4 +32,10 @@ final class UnsupportedPlatformBridge implements PlatformBridge {
       'PlatformBridge no está implementado en P0 (D9 REQUIERE PoC).',
     );
   }
+
+  @override
+  Future<bool> hasAllFilesAccess() async => true;
+
+  @override
+  Future<void> requestAllFilesAccess() async {}
 }

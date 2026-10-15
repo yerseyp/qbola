@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Conserva recursos referenciados **solo por nombre desde Dart** en los APK
+  **release** (el reductor de recursos de Android no ve ningún uso y los
+  eliminaría).
+
+  - `res/raw/qbola_ringtone.mp3`: se referencia con
+    `RawResourceAndroidNotificationSound('qbola_ringtone')`. Sin el recurso,
+    crear el canal o mostrar la notificación de llamada falla (C8.3b): no suena
+    nada y no aparece el aviso.
+  - `res/drawable-*dpi/ic_stat_qbola.png`: icono **pequeño** de las
+    notificaciones, referenciado como `'ic_stat_qbola'` (FASE 3). Sin él,
+    Android no pinta el logo en la barra de estado.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/qbola_ringtone,@drawable/ic_stat_qbola" />
+

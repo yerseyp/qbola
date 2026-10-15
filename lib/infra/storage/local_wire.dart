@@ -1,5 +1,7 @@
 import 'package:qbola/core/errors/domain_errors.dart';
 import 'package:qbola/domain/models/enums.dart';
+import 'package:qbola/domain/models/envelope_constants.dart'
+    show messageContentTypeFromWire, messageContentTypeToWire;
 
 /// Tablas wire de los enums persistidos por el almacén local (P2).
 ///
@@ -67,5 +69,34 @@ TrustEventType trustEventTypeFromWire(int value) => switch (value) {
   _ => throw StorageFailure('TrustEventType no soportado: $value'),
 };
 
+/// Código **local** de `MessageContentType` para la columna `content_type`.
+///
+/// Es el mapa del cableado (`envelope_constants.dart`) **más** un valor que solo
+/// existe en el almacén: `profilePhoto` → 9. Ese 9 **no** forma parte del
+/// cableado (la foto de perfil viaja como `image`), así que una fila guardada
+/// con 9 solo puede venir de aquí. Así la lista puede saltar ese tipo sin
+/// descifrar su blob, sin ampliar el protocolo ni romper a versiones anteriores.
+int messageContentTypeToLocal(MessageContentType type) =>
+    type == MessageContentType.profilePhoto
+    ? 9
+    : messageContentTypeToWire(type);
+
+MessageContentType messageContentTypeFromLocal(int value) => value == 9
+    ? MessageContentType.profilePhoto
+    : messageContentTypeFromWire(value);
+
 /// `PRAGMA user_version` inicial del esquema local (P2, M5).
-const int kLocalStoreSchemaVersion = 1;
+///
+/// v3: `messages` deja de tener claves únicas basadas en `seq` (v1
+/// `(conversation_id, seq)`, v2 `+ sender_id`). `seq` es un contador por emisor
+/// para orden lógico y el dedup es por `messageId` (ver
+/// `docs/p1-1-envelope-v1.md` §2.4 y el P0 del relay).
+///
+/// v4 (P0.2): se añade la tabla `quarantine_envelopes` (cuarentena local de
+/// sobres). Migración aditiva. Los esquemas ya abiertos migran en
+/// `QbolaDatabase.migration`.
+///
+/// v5 (PE4): se añaden **índices secundarios** para las consultas por columna
+/// (conversación, estado de outbox, TTLs, contacto…). Aditivo e idempotente
+/// (`CREATE INDEX IF NOT EXISTS`); no cambia datos ni el historial.
+const int kLocalStoreSchemaVersion = 5;

@@ -3,7 +3,10 @@ import 'package:gal/gal.dart';
 import 'package:qbola/app/notifications.dart';
 import 'package:qbola/app/onboarding_controller.dart';
 import 'package:qbola/app/settings_controller.dart';
+import 'package:qbola/app/username_controller.dart';
 import 'package:qbola/domain/models/pin.dart';
+import 'package:qbola/domain/models/username.dart';
+import 'package:qbola/domain/username/username_policy.dart';
 import 'package:qbola/ui/components/identity_status_badge.dart';
 import 'package:qbola/ui/components/qr_export.dart';
 import 'package:qbola/ui/components/qr_panel.dart';
@@ -12,13 +15,13 @@ import 'package:qbola/ui/onboarding/notice_banner.dart';
 import 'package:qbola/ui/theme/qbola_tokens.dart';
 
 /// Pasos del asistente de bienvenida (tras "Crear identidad").
-enum _Step { terms, alias, security, backup, notifications, qr, contact, done }
+enum _Step { terms, name, security, backup, notifications, qr, contact, done }
 
 /// Asistente de bienvenida: crea la identidad por pasos.
 ///
-/// Recorre consentimiento → alias → seguridad (PIN y biometría, opcionales) →
-/// respaldo → notificaciones y, ya con la identidad creada, el QR propio y el
-/// primer contacto. La identidad se guarda a mitad del recorrido
+/// Recorre consentimiento → nombre (@usuario) → seguridad (PIN y biometría,
+/// opcionales) → respaldo → notificaciones y, ya con la identidad creada, el QR
+/// propio y el primer contacto. La identidad se guarda a mitad del recorrido
 /// (`createIdentity(finish: false)`) para poder mostrar el QR; el asistente se
 /// cierra con [OnboardingController.finishCreation].
 class CreateIdentityScreen extends StatefulWidget {
@@ -31,7 +34,7 @@ class CreateIdentityScreen extends StatefulWidget {
 }
 
 class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
-  final TextEditingController _alias = TextEditingController();
+  final TextEditingController _name = TextEditingController();
   final TextEditingController _pin = TextEditingController();
 
   bool _acceptedTerms = false;
@@ -41,6 +44,14 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
   bool _notifySecurity = true;
   bool _busy = false;
   int _index = 0;
+
+  /// Descubribilidad del nombre: **activa** desde el alta (la funcionalidad
+  /// queda disponible hasta que el usuario la desactive, §22).
+  bool _discoverable = true;
+
+  /// Aviso si la identidad se creó pero el nombre no se pudo publicar (sin red,
+  /// nombre ocupado…). El asistente no se bloquea: se puede reintentar luego.
+  String? _nameWarning;
 
   static const List<_Step> _steps = _Step.values;
 
@@ -63,14 +74,14 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
 
   @override
   void dispose() {
-    _alias.dispose();
+    _name.dispose();
     _pin.dispose();
     super.dispose();
   }
 
   String get _title => switch (_step) {
     _Step.terms => 'Antes de empezar',
-    _Step.alias => 'Tu alias',
+    _Step.name => 'Tu nombre',
     _Step.security => 'Seguridad',
     _Step.backup => 'Respaldo',
     _Step.notifications => 'Notificaciones',
@@ -92,7 +103,7 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
     }
     return switch (_step) {
       _Step.terms => _acceptedTerms,
-      _Step.alias => _alias.text.trim().isNotEmpty,
+      _Step.name => isValidUsername(normalizeUsername(_name.text)),
       _Step.security => !_usePin || _pin.text.length >= Pin.minLength,
       _ => true,
     };
@@ -137,15 +148,17 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
     _next();
   }
 
-  /// Crea la identidad sin cerrar el asistente, activa la biometría si se pidió
-  /// y guarda las preferencias de notificaciones.
+  /// Crea la identidad sin cerrar el asistente, publica el nombre (@usuario)
+  /// en el relay, activa la biometría si se pidió y guarda las preferencias de
+  /// notificaciones.
   Future<void> _createIdentity() async {
     if (_busy) {
       return;
     }
     setState(() => _busy = true);
+    final String normalized = normalizeUsername(_name.text);
     final bool created = await widget.controller.createIdentity(
-      alias: _alias.text,
+      alias: normalized,
       pin: _usePin ? _pin.text : null,
       finish: false,
     );
@@ -155,6 +168,16 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
       }
       return;
     }
+    // Publica el nombre. Si falla (sin red, nombre ocupado…), el alta **no** se
+    // bloquea: la identidad ya existe y se puede reintentar en Ajustes →
+    // Mi nombre. El aviso se muestra en el paso del QR.
+    final UsernameActionStatus status = await widget.controller.changeName(
+      normalized,
+      discoverable: _discoverable,
+    );
+    _nameWarning = status == UsernameActionStatus.ok
+        ? null
+        : UsernameController.messageForStatus(status);
     if (_usePin && _useBiometric) {
       await widget.controller.setBiometric(true);
     }
@@ -271,7 +294,7 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
 
   List<Widget> _stepContent(ThemeData theme) => switch (_step) {
     _Step.terms => _termsStep(theme),
-    _Step.alias => _aliasStep(theme),
+    _Step.name => _nameStep(theme),
     _Step.security => _securityStep(theme),
     _Step.backup => _backupStep(theme),
     _Step.notifications => _notificationsStep(theme),
@@ -316,31 +339,61 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
     ),
   ];
 
-  List<Widget> _aliasStep(ThemeData theme) => <Widget>[
+  List<Widget> _nameStep(ThemeData theme) => <Widget>[
     _lead(
       theme,
-      '¿Cómo te verán tus contactos?',
-      'Elige el nombre con el que te reconocerán. No tiene que ser tu nombre '
-          'real.',
+      'Elegí tu nombre',
+      'Es tu nombre en Qbolá y también tu @usuario: así te ven tus contactos y '
+          'así pueden buscarte. Solo letras, números y «_».',
     ),
     const SizedBox(height: QbolaSpacing.xl),
     TextField(
-      controller: _alias,
+      controller: _name,
       enabled: !_busy,
       autofocus: true,
-      maxLength: 64,
+      maxLength: kUsernameMaxLength,
       textInputAction: TextInputAction.done,
       onChanged: (_) => setState(() {}),
-      decoration: const InputDecoration(
-        labelText: 'Alias',
-        hintText: 'Cómo te verán tus contactos',
+      decoration: InputDecoration(
+        labelText: 'Nombre',
+        hintText: 'tu_nombre',
+        prefixText: '@',
+        errorText: _nameError(),
       ),
     ),
     Text(
-      'Podrás cambiarlo más tarde en Ajustes → Cuenta.',
+      'Podrás cambiarlo más tarde en Ajustes → Mi nombre.',
       style: theme.textTheme.bodySmall,
     ),
+    const SizedBox(height: QbolaSpacing.lg),
+    SwitchListTile(
+      value: _discoverable,
+      onChanged: _busy
+          ? null
+          : (bool value) => setState(() => _discoverable = value),
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Permitirme ser encontrado'),
+      subtitle: const Text(
+        'Si lo desactivas, tu @usuario no aparecerá en las búsquedas.',
+      ),
+    ),
   ];
+
+  /// Mensaje de error del nombre, o `null` si todavía no escribió nada.
+  String? _nameError() {
+    if (_name.text.trim().isEmpty) {
+      return null;
+    }
+    return switch (usernamePolicyError(normalizeUsername(_name.text))) {
+      null || UsernamePolicyError.empty => null,
+      UsernamePolicyError.tooShort => 'Mínimo $kUsernameMinLength caracteres.',
+      UsernamePolicyError.tooLong => 'Máximo $kUsernameMaxLength caracteres.',
+      UsernamePolicyError.invalidCharacters =>
+        'Solo letras, números y «_» (sin empezar ni terminar en «_»).',
+      UsernamePolicyError.digitsOnly => 'No puede ser solo números.',
+      UsernamePolicyError.reserved => 'Ese nombre está reservado.',
+    };
+  }
 
   List<Widget> _securityStep(ThemeData theme) => <Widget>[
     _lead(
@@ -446,7 +499,7 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
   List<Widget> _qrStep(ThemeData theme) {
     final OnboardingController controller = widget.controller;
     final String? qrText = controller.qrText;
-    final String alias = controller.identity?.alias.value ?? '';
+    final String name = controller.name ?? '';
     if (qrText == null) {
       return <Widget>[const Center(child: CircularProgressIndicator())];
     }
@@ -457,6 +510,16 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
         'Comparte este QR para que tus contactos te agreguen. Es tu identidad '
             'pública: no contiene tus claves secretas.',
       ),
+      if (_nameWarning != null) ...<Widget>[
+        const SizedBox(height: QbolaSpacing.lg),
+        NoticeBanner(
+          message:
+              'Tu nombre no se pudo publicar: $_nameWarning '
+              'Tu identidad ya está creada; podés reintentarlo en Ajustes → '
+              'Mi nombre.',
+          isError: false,
+        ),
+      ],
       const SizedBox(height: QbolaSpacing.xxl),
       Center(
         child: QrPanel(
@@ -465,7 +528,7 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
         ),
       ),
       const SizedBox(height: QbolaSpacing.xl),
-      Center(child: Text(alias, style: theme.textTheme.titleLarge)),
+      Center(child: Text('@$name', style: theme.textTheme.titleLarge)),
       const SizedBox(height: QbolaSpacing.sm),
       const Center(
         child: IdentityStatusBadge(state: IdentityVerificationState.verified),
@@ -503,7 +566,7 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
   ];
 
   List<Widget> _doneStep(ThemeData theme) {
-    final String alias = widget.controller.identity?.alias.value ?? '';
+    final String name = widget.controller.name ?? '';
     return <Widget>[
       const SizedBox(height: QbolaSpacing.xl),
       Icon(
@@ -514,7 +577,7 @@ class _CreateIdentityScreenState extends State<CreateIdentityScreen> {
       const SizedBox(height: QbolaSpacing.lg),
       Center(
         child: Text(
-          '¡Todo listo, $alias!',
+          '¡Todo listo, @$name!',
           textAlign: TextAlign.center,
           style: theme.textTheme.titleLarge,
         ),

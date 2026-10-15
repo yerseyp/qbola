@@ -4,12 +4,17 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:qbola/core/clock/clock.dart';
 import 'package:qbola/core/codec/base32.dart';
 import 'package:qbola/core/errors/domain_errors.dart';
+import 'package:qbola/core/errors/envelope_ack_policy.dart';
+import 'package:qbola/core/logging/startup_trace.dart';
 import 'package:qbola/domain/contracts/crypto_provider.dart';
 import 'package:qbola/domain/contracts/key_store.dart';
 import 'package:qbola/domain/contracts/relay_client.dart';
@@ -17,6 +22,7 @@ import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/envelope_constants.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/value_types.dart';
+import 'package:qbola/domain/services/envelope_quarantine.dart';
 import 'package:qbola/infra/codec/envelope_codec_v1.dart';
 import 'package:supabase/supabase.dart';
 
@@ -63,6 +69,7 @@ final class SupabaseRelayClient implements RelayClient {
     Duration pollInterval = const Duration(seconds: 3),
     int maxEnvelopeSizeBytes = kMaxEnvelopeBytes,
     bool useRealtime = true,
+    EnvelopeQuarantine? quarantine,
   }) : _supabase = supabase,
        _crypto = crypto,
        _codec = codec,
@@ -72,6 +79,7 @@ final class SupabaseRelayClient implements RelayClient {
        _clock = clock,
        _pollInterval = pollInterval,
        _maxEnvelopeSizeBytes = maxEnvelopeSizeBytes,
+       _quarantine = quarantine,
        _useRealtime = useRealtime;
 
   final SupabaseClient _supabase;
@@ -83,6 +91,10 @@ final class SupabaseRelayClient implements RelayClient {
   final Clock _clock;
   final Duration _pollInterval;
   final int _maxEnvelopeSizeBytes;
+
+  /// Cuarentena local (P0.2): sink para filas ilegibles de clase cuarentena
+  /// (`UnsupportedVersion`). Si es `null`, esas filas quedan en el relay.
+  final EnvelopeQuarantine? _quarantine;
 
   /// Si es `false`, no se abre el canal Realtime (solo polling). Útil en tests
   /// y entornos sin websocket.
@@ -99,14 +111,39 @@ final class SupabaseRelayClient implements RelayClient {
 
   Timer? _pollTimer;
 
+  /// Diagnóstico (solo debug) de los cambios de sesión de Auth. Una sesión
+  /// perdida (p. ej. un refresco fallido que da de baja la sesión) deja las
+  /// peticiones sin JWT: `fetch` devuelve 0 filas en silencio y Storage responde
+  /// `Object not found` (404) al firmar la URL de un adjunto.
+  StreamSubscription<AuthState>? _authSub;
+
   /// Canal Realtime de `envelopes` (Paso 3.5). `null` mientras no está arrancado.
   RealtimeChannel? _channel;
   bool _running = false;
   bool _polling = false;
 
+  /// Delay hasta el próximo ciclo de polling (PE1). Se ajusta con backoff ante
+  /// errores y con pausa adaptativa cuando el poke de Realtime cubre el camino
+  /// rápido.
+  Duration _nextDelay = const Duration(seconds: 3);
+
+  /// Ciclos de polling consecutivos sin novedades (para espaciar en reposo).
+  int _idleStreak = 0;
+
+  /// `true` cuando el canal Realtime está suscrito: el poke es el camino rápido
+  /// y el polling puede espaciarse sin subir la latencia.
+  bool _realtimeReady = false;
+
   /// `deviceId` de esta instalación (Crockford Base32, 16 B). Disponible tras
   /// [start].
   String? _deviceId;
+
+  /// Sesión anónima **adelantada** por [prepareSession] (para que los canales de
+  /// llamada tengan el JWT antes y para que [start] no la repita).
+  ({String uid, String accessToken, String sessionJson})? _preparedSession;
+
+  /// Preparación de sesión **en curso** (evita dos `recoverSession` a la vez).
+  Future<void>? _preparing;
 
   @override
   Stream<Envelope> get incoming => _incoming.stream;
@@ -118,37 +155,106 @@ final class SupabaseRelayClient implements RelayClient {
   /// diagnóstico; no es una dirección de mensaje (§1).
   String? get deviceId => _deviceId;
 
+  /// Prepara la **sesión anónima** (JWT) sin abrir el buzón.
+  ///
+  /// Los canales de **llamada** necesitan el JWT de Realtime antes de que el
+  /// relay arranque (que va tras cargar la lista de chats): adelantarla evita
+  /// que esperen al token. Idempotente y best-effort: si falla, [start] lo
+  /// vuelve a intentar y decide el error.
+  @override
+  Future<void> prepareSession() {
+    if (_preparedSession != null || _running) {
+      return Future<void>.value();
+    }
+    return _preparing ??= _prepareSession();
+  }
+
+  Future<void> _prepareSession() async {
+    try {
+      final _RelayState? state = await _loadState();
+      _preparedSession = await _ensureSession(state?.sessionJson);
+      StartupTrace.mark('relay·sesión adelantada');
+    } catch (_) {
+      // Best-effort: se olvida para que [start] lo intente de nuevo.
+      _preparing = null;
+    }
+  }
+
   @override
   Future<void> start() async {
     if (_running) {
       return;
     }
-    final _RelayState? state = await _loadState();
+    final _RelayState? state = await StartupTrace.measure(
+      '  relay·estado',
+      _loadState,
+    );
 
     // 1) Sesión anónima (auth.uid). Si la guardada no se puede recuperar, se
     //    descarta y se crea una nueva; el buzón es el mismo (deriva de la
     //    identidad), así que no se pierde la recepción.
+    //    Si un canal de llamada ya la adelantó ([prepareSession]), se reutiliza.
+    if (_preparing != null) {
+      await _preparing;
+    }
     final ({String uid, String accessToken, String sessionJson}) session =
-        await _ensureSession(state?.sessionJson);
+        _preparedSession ??
+        await StartupTrace.measure(
+          '  relay·sesión',
+          () => _ensureSession(state?.sessionJson),
+        );
 
     // 2) deviceId estable por instalación (per-device, nunca de la identidad).
-    final String deviceId = state?.deviceId ??
+    final String deviceId =
+        state?.deviceId ??
         crockfordBase32Encode(_crypto.secureRandomBytes(kEnvelopeIdBytes));
     _deviceId = deviceId;
 
     // 3) Alta/autenticación del dispositivo (T4).
-    await _enroll(deviceId: deviceId, uid: session.uid);
+    //
+    // El alta **no** se repite en cada arranque: las políticas RLS del buzón
+    // (insert/select/delete de `envelopes`) dependen de la fila de `devices` por
+    // `auth.uid()`, y esa fila **persiste** en el servidor. Si un arranque
+    // anterior ya la confirmó para el **mismo** dispositivo, pubkey y sesión,
+    // basta con **verificar** que sigue ahí (~1 petición) en vez de repetir
+    // challenge+commit (medido en dispositivo: ~2,3 s por arranque).
+    final String enrollmentKey =
+        'v1|$deviceId|${_hex(_signingKey.bytes)}|${session.uid}';
+    bool enrolled = false;
+    if (state?.enrolledKey == enrollmentKey) {
+      enrolled = await StartupTrace.measure(
+        '  relay·verificar alta',
+        () => _deviceRegistered(deviceId),
+      );
+    }
+    if (!enrolled) {
+      await StartupTrace.measure(
+        '  relay·enroll (T4)',
+        () => _enroll(deviceId: deviceId, uid: session.uid),
+      );
+    }
 
-    // 4) Persistir estado.
-    await _saveState(
-      _RelayState(sessionJson: session.sessionJson, deviceId: deviceId),
+    // 4) Persistir estado (incluida la clave de alta ya confirmada).
+    await StartupTrace.measure(
+      '  relay·guardar estado',
+      () => _saveState(
+        _RelayState(
+          sessionJson: session.sessionJson,
+          deviceId: deviceId,
+          enrolledKey: enrollmentKey,
+        ),
+      ),
     );
 
     _running = true;
 
     // 5) Polling de seguridad (red de eventos perdidos / reconexión). Arranca
     //    ANTES de Realtime: es la ruta probada y no depende del websocket.
-    _pollTimer = Timer.periodic(_pollInterval, (Timer _) => unawaited(_poll()));
+    //    PE1: autocontenido (no `Timer.periodic`) para aplicar backoff ante
+    //    errores y espaciar en reposo cuando el poke de Realtime está activo.
+    _nextDelay = _pollInterval;
+    _idleStreak = 0;
+    unawaited(_tick());
 
     // 6) Realtime (Paso 3.5): aviso inmediato. Es **aditivo**: si el websocket
     //    o el alta del token fallan, se sigue funcionando con el polling.
@@ -156,7 +262,10 @@ final class SupabaseRelayClient implements RelayClient {
       try {
         // El JWT anónimo debe estar fijado en el cliente Realtime para que el
         // servidor aplique RLS al emitir los cambios.
-        await _supabase.realtime.setAuth(session.accessToken);
+        await StartupTrace.measure(
+          '  relay·realtime setAuth',
+          () => _supabase.realtime.setAuth(session.accessToken),
+        );
         _subscribeRealtime();
       } catch (e) {
         _diag('realtime no disponible (se usa polling): $e');
@@ -164,6 +273,12 @@ final class SupabaseRelayClient implements RelayClient {
     }
 
     _diag('arrancado uid=${session.uid} deviceId=$deviceId');
+
+    // Diagnóstico (solo debug): sigue los cambios de sesión para detectar una
+    // baja de sesión (dejaría el relay sin JWT sin avisar al usuario).
+    _authSub ??= _supabase.auth.onAuthStateChange.listen((AuthState state) {
+      _diag('auth ${state.event.name} uid=${state.session?.user.id}');
+    });
   }
 
   @override
@@ -180,6 +295,8 @@ final class SupabaseRelayClient implements RelayClient {
   @override
   Future<void> dispose() async {
     await stop();
+    await _authSub?.cancel();
+    _authSub = null;
     await _incoming.close();
     await _peers.close();
   }
@@ -202,6 +319,9 @@ final class SupabaseRelayClient implements RelayClient {
         'size_bytes': payload.length,
         'created_at': envelope.createdAt.toUtc().toIso8601String(),
         'expires_at': envelope.expiresAt.toUtc().toIso8601String(),
+        // Metadata de enrutamiento (C8.1/C8.2): el trigger la reenvía a
+        // `relay-push` para elegir el push. El relay sigue ciego al contenido.
+        'kind': envelope.kind,
       };
     } on DomainError {
       // Sobre malformado (p. ej. tamaño fuera de protocolo): rechazo local.
@@ -250,9 +370,13 @@ final class SupabaseRelayClient implements RelayClient {
     try {
       rows = await _supabase
           .from('envelopes')
-          .select('payload')
+          // `envelope_id` es el identificador **seguro** de la fila (su PK):
+          // permite borrar de forma inequívoca un sobre ilegible sin acusar a
+          // ciegas (P0.1).
+          .select('envelope_id, payload')
           .gt('expires_at', nowIso)
-          .order('created_at', ascending: true);
+          .order('created_at', ascending: true)
+          .limit(kFetchLimit);
     } on PostgrestException catch (e) {
       _diag('fetch PostgREST code=${e.code} ${e.message}');
       throw TransportUnavailable(
@@ -265,20 +389,111 @@ final class SupabaseRelayClient implements RelayClient {
 
     final List<Envelope> envelopes = <Envelope>[];
     for (final Map<String, dynamic> row in rows) {
+      final Object? rawId = row['envelope_id'];
       final Object? payload = row['payload'];
-      if (payload is! String) {
+
+      // Sin identificador seguro no se puede borrar de forma inequívoca: la
+      // fila se conserva (nunca se acusa a ciegas) y se sigue con el resto.
+      if (rawId is! String) {
+        _diag('fetch: fila sin envelope_id legible; se conserva (sin acuse)');
         continue;
       }
+      // Payload no legible como bytea: no hay nada que decodificar y podría ser
+      // un problema del cliente (no del sobre). Se conserva.
+      if (payload is! String) {
+        _diag('fetch: fila sin payload legible; se conserva (sin acuse)');
+        continue;
+      }
+
+      final Uint8List bytes;
       try {
-        envelopes.add(_codec.decode(_bytesFromPgBytea(payload)));
-      } on DomainError {
-        // Fila ilegible/corrupta: se descarta, no rompe el resto del buzón.
-        continue;
+        bytes = _bytesFromPgBytea(payload);
       } on FormatException {
+        _diag('fetch: payload no canónico; se conserva (sin acuse)');
         continue;
+      }
+
+      try {
+        envelopes.add(_codec.decode(bytes));
+      } on DomainError catch (error) {
+        // Sobre ilegible. La decisión es explícita por lista blanca (P0.1/P0.2):
+        //  - estructural y permanente → se acusa por el `envelope_id` de la fila
+        //    (borrado inequívoco por PK);
+        //  - cuarentena → se traslada la custodia al motor local y **solo si** la
+        //    custodia es durable se acusa (opción B: sink inyectado);
+        //  - el resto (ambiguo) se conserva: no se cambia un bucle por una
+        //    pérdida de sobres.
+        switch (envelopeAckDecisionFor(error)) {
+          case EnvelopeAckDecision.ack:
+            await _ackStructuralBadRow(rawId);
+          case EnvelopeAckDecision.quarantine:
+            final bool stored = await _quarantineRow(rawId, bytes, error);
+            if (stored) {
+              await _ackStructuralBadRow(rawId);
+            } else {
+              _diag(
+                'fetch: sobre en cuarentena no custodiado '
+                '(${error.runtimeType}); queda en el relay',
+              );
+            }
+          case EnvelopeAckDecision.hold:
+            _diag('fetch: sobre ilegible conservado (${error.runtimeType})');
+        }
+      } catch (error) {
+        // Error inesperado al decodificar: nunca se acusa a ciegas.
+        _diag(
+          'fetch: error inesperado al decodificar (${error.runtimeType}); '
+          'se conserva (sin acuse)',
+        );
       }
     }
     return List<Envelope>.unmodifiable(envelopes);
+  }
+
+  /// Acusa una fila **estructuralmente inválida** usando su propio
+  /// `envelope_id` (PK de la fila): el borrado es inequívoco, no puede alcanzar
+  /// a ninguna otra fila. *Best-effort*: si falla, se reintenta en el próximo
+  /// `fetch` (el sobre permanece custodiado hasta entonces).
+  Future<void> _ackStructuralBadRow(String rawEnvelopeId) async {
+    final Uint8List idBytes;
+    try {
+      idBytes = _bytesFromPgBytea(rawEnvelopeId);
+    } on FormatException {
+      _diag('fetch: envelope_id no canónico; no se puede acusar');
+      return;
+    }
+    try {
+      await ack(EnvelopeId(crockfordBase32Encode(idBytes)));
+    } catch (e) {
+      _diag('fetch: no se pudo acusar la fila ilegible (${e.runtimeType})');
+    }
+  }
+
+  /// Sink de cuarentena (P0.2) para una fila ilegible de clase cuarentena.
+  ///
+  /// Devuelve `true` solo si el motor local confirmó la custodia durable; en ese
+  /// caso el llamador puede acusar el relay. Ante cualquier duda (sin motor, id
+  /// no canónico o fallo del motor) devuelve `false` → la fila se conserva.
+  Future<bool> _quarantineRow(
+    String rawEnvelopeId,
+    Uint8List payload,
+    Object error,
+  ) async {
+    final EnvelopeQuarantine? quarantine = _quarantine;
+    if (quarantine == null) {
+      return false;
+    }
+    final Uint8List idBytes;
+    try {
+      idBytes = _bytesFromPgBytea(rawEnvelopeId);
+    } on FormatException {
+      return false;
+    }
+    return quarantine.put(
+      id: EnvelopeId(crockfordBase32Encode(idBytes)),
+      payload: payload,
+      reason: error.runtimeType.toString(),
+    );
   }
 
   @override
@@ -297,6 +512,27 @@ final class SupabaseRelayClient implements RelayClient {
     _emitted.remove(envelopeId.value);
   }
 
+  @override
+  Future<void> registerPushToken(String? token) async {
+    if (!_running) {
+      return;
+    }
+    try {
+      if (token == null || token.isEmpty) {
+        await _supabase.rpc<void>('relay_forget_push_token');
+      } else {
+        await _supabase.rpc<void>(
+          'relay_register_push_token',
+          params: <String, dynamic>{'p_token': token},
+        );
+      }
+    } catch (e) {
+      // Los avisos push son un extra: si el relay no los acepta, la mensajería
+      // sigue funcionando igual (se recibirá al abrir la app).
+      _diag('registro de token push falló: $e');
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Polling (red de seguridad; 3.4 sin Realtime)
   // ---------------------------------------------------------------------------
@@ -304,9 +540,11 @@ final class SupabaseRelayClient implements RelayClient {
   /// Un ciclo de polling: trae lo pendiente y emite solo lo nuevo. Los errores
   /// transitorios se ignoran (el siguiente ciclo reintenta); no se propaga nada
   /// al stream para no tumbar al consumidor.
-  Future<void> _poll() async {
+  ///
+  /// Devuelve el resultado para que [_tick] ajuste la cadencia (PE1).
+  Future<_PollOutcome> _poll() async {
     if (!_running || _polling) {
-      return;
+      return _PollOutcome.skipped;
     }
     _polling = true;
     try {
@@ -318,10 +556,12 @@ final class SupabaseRelayClient implements RelayClient {
       // volviera a depositarse el mismo envelopeId.
       _emitted.removeWhere((String id) => !pendingIds.contains(id));
 
+      bool hadNew = false;
       for (final Envelope envelope in envelopes) {
         if (!_emitted.add(envelope.id.value)) {
           continue;
         }
+        hadNew = true;
         if (!_incoming.isClosed) {
           _incoming.add(envelope);
         }
@@ -329,12 +569,64 @@ final class SupabaseRelayClient implements RelayClient {
           _peers.add(envelope.senderHint);
         }
       }
+      return hadNew ? _PollOutcome.newMail : _PollOutcome.none;
     } catch (e) {
       _diag('poll error: $e');
       // Silencio deliberado: error de red/timeout transitorio.
+      return _PollOutcome.error;
     } finally {
       _polling = false;
     }
+  }
+
+  /// Un ciclo de polling seguido de la reprogramación del siguiente (PE1).
+  ///
+  /// Cadencia adaptativa:
+  ///   * novedades → vuelve al intervalo base (ráfaga);
+  ///   * sin novedades → se espacia hasta [kMaxIdlePollDelay] **solo** si el
+  ///     poke de Realtime está activo (si no, se queda en el base para no subir
+  ///     la latencia);
+  ///   * error → backoff exponencial hasta [kMaxErrorBackoff].
+  Future<void> _tick() async {
+    final _PollOutcome outcome = await _poll();
+    if (!_running) {
+      return;
+    }
+    switch (outcome) {
+      case _PollOutcome.skipped:
+        break;
+      case _PollOutcome.newMail:
+        _nextDelay = _pollInterval;
+        _idleStreak = 0;
+      case _PollOutcome.none:
+        _idleStreak = (_idleStreak + 1).clamp(0, 5);
+        final Duration candidate = _pollInterval * (1 << _idleStreak);
+        final Duration cap = _realtimeReady ? kMaxIdlePollDelay : _pollInterval;
+        _nextDelay = candidate > cap ? cap : candidate;
+      case _PollOutcome.error:
+        _idleStreak = 0;
+        final Duration candidate = _nextDelay * 2;
+        _nextDelay =
+            candidate > kMaxErrorBackoff ? kMaxErrorBackoff : candidate;
+    }
+    _scheduleNext();
+  }
+
+  void _scheduleNext() {
+    _pollTimer?.cancel();
+    if (!_running) {
+      return;
+    }
+    _pollTimer = Timer(_nextDelay, () => unawaited(_tick()));
+  }
+
+  /// Camino rápido: un poke de Realtime dispara un ciclo inmediato y devuelve la
+  /// cadencia al intervalo base (para que los siguientes mensajes no esperen).
+  void _onPoke() {
+    _diag('realtime poke → fetch');
+    _nextDelay = _pollInterval;
+    _idleStreak = 0;
+    unawaited(_tick());
   }
 
   // ---------------------------------------------------------------------------
@@ -347,6 +639,21 @@ final class SupabaseRelayClient implements RelayClient {
 
   /// Evento de Broadcast usado como "hay correo nuevo".
   static const String kPokeEvent = 'mail';
+
+  /// Tope de sobres por `fetch` (PE1). Con `order by created_at asc` y el ACK
+  /// que borra lo entregado, los ciclos siguientes traen el resto (converge).
+  static const int kFetchLimit = 200;
+
+  /// Intervalo máximo de polling cuando el poke de Realtime cubre el camino
+  /// rápido (PE1): espacia los ciclos en reposo para ahorrar datos/batería.
+  ///
+  /// Con el canal Realtime sano la entrega es inmediata (poke) y este ciclo es
+  /// solo la **red de seguridad** (eventos perdidos/reconexión), así que puede
+  /// ser lento sin afectar la latencia de mensajes.
+  static const Duration kMaxIdlePollDelay = Duration(seconds: 60);
+
+  /// Backoff máximo ante errores transitorios del relay (PE1).
+  static const Duration kMaxErrorBackoff = Duration(seconds: 60);
 
   /// Abre el canal Realtime y registra el disparador de [_poll].
   ///
@@ -363,12 +670,10 @@ final class SupabaseRelayClient implements RelayClient {
     final RealtimeChannel channel = _supabase.channel(kPokeChannelName);
     channel.onBroadcast(
       event: kPokeEvent,
-      callback: (Map<String, dynamic> _) {
-        _diag('realtime poke → fetch');
-        unawaited(_poll());
-      },
+      callback: (Map<String, dynamic> _) => _onPoke(),
     );
     channel.subscribe((RealtimeSubscribeStatus status, Object? error) {
+      _realtimeReady = status == RealtimeSubscribeStatus.subscribed;
       _diag('realtime $status${error == null ? '' : ' ($error)'}');
     });
     _channel = channel;
@@ -398,6 +703,7 @@ final class SupabaseRelayClient implements RelayClient {
   Future<void> _unsubscribeRealtime() async {
     final RealtimeChannel? channel = _channel;
     _channel = null;
+    _realtimeReady = false;
     if (channel == null) {
       return;
     }
@@ -417,8 +723,9 @@ final class SupabaseRelayClient implements RelayClient {
   ) async {
     if (storedJson != null) {
       try {
-        final AuthResponse recovered =
-            await _supabase.auth.recoverSession(storedJson);
+        final AuthResponse recovered = await _supabase.auth.recoverSession(
+          storedJson,
+        );
         final Session? session = recovered.session;
         if (session != null) {
           return (
@@ -449,6 +756,27 @@ final class SupabaseRelayClient implements RelayClient {
       accessToken: session.accessToken,
       sessionJson: jsonEncode(session.toJson()),
     );
+  }
+
+  /// ¿El servidor conserva el alta de [deviceId] para la sesión actual?
+  ///
+  /// Es la comprobación **barata** que evita repetir challenge+commit en cada
+  /// arranque. La RLS `devices_select_own` deja leer solo la fila propia
+  /// (`auth_user_id = auth.uid()`), así que una respuesta vacía significa «hay
+  /// que volver a enrolar» (p. ej. si se reinició la base del relay). Ante
+  /// cualquier error devuelve `false`: se enrola de nuevo (camino seguro).
+  Future<bool> _deviceRegistered(String deviceId) async {
+    try {
+      final List<Map<String, dynamic>> rows = await _supabase
+          .from('devices')
+          .select('device_id')
+          .eq('device_id', deviceId)
+          .limit(1);
+      return rows.isNotEmpty;
+    } catch (e) {
+      _diag('verificación de alta falló (se re-enrolará): $e');
+      return false;
+    }
   }
 
   /// Alta/autenticación del dispositivo (T4): challenge en la Edge Function →
@@ -551,9 +879,11 @@ final class SupabaseRelayClient implements RelayClient {
       }
       final Object? sessionJson = decoded['session'];
       final Object? deviceId = decoded['deviceId'];
+      final Object? enrolledKey = decoded['enrolledKey'];
       return _RelayState(
         sessionJson: sessionJson is String ? sessionJson : null,
         deviceId: deviceId is String ? deviceId : null,
+        enrolledKey: enrolledKey is String ? enrolledKey : null,
       );
     } catch (_) {
       return null;
@@ -566,6 +896,7 @@ final class SupabaseRelayClient implements RelayClient {
         jsonEncode(<String, dynamic>{
           'session': state.sessionJson,
           'deviceId': state.deviceId,
+          'enrolledKey': state.enrolledKey,
         }),
       ),
     );
@@ -604,10 +935,32 @@ final class SupabaseRelayClient implements RelayClient {
 
 /// Estado persistente del relay: sesión anónima + `deviceId`.
 final class _RelayState {
-  const _RelayState({this.sessionJson, this.deviceId});
+  const _RelayState({this.sessionJson, this.deviceId, this.enrolledKey});
 
   final String? sessionJson;
   final String? deviceId;
+
+  /// Clave del último alta (T4) **confirmada** por el servidor:
+  /// `v1|deviceId|signingPubkeyHex|uid`.
+  ///
+  /// Si coincide con la actual, el arranque no repite challenge+commit (medido:
+  /// ~2,3 s) sino que solo **verifica** que la fila sigue en `devices`.
+  final String? enrolledKey;
+}
+
+/// Resultado de un ciclo de polling (PE1), usado para ajustar la cadencia.
+enum _PollOutcome {
+  /// Ya había un ciclo en curso; no se toca la cadencia.
+  skipped,
+
+  /// Ciclo correcto sin novedades.
+  none,
+
+  /// Llegaron sobres nuevos (ráfaga: volver al intervalo base).
+  newMail,
+
+  /// Fallo transitorio del relay (backoff exponencial).
+  error,
 }
 
 /// Diagnóstico del relay, **solo en debug**: los `assert` se eliminan en
@@ -642,6 +995,22 @@ const String kQbolaSupabaseAnonKey = String.fromEnvironment(
 /// Timeout por petición PostgREST (evita cuelgues de red indefinidos).
 const Duration kRelayRequestTimeout = Duration(seconds: 20);
 
+/// Tiempo que se mantiene **viva** una conexión ociosa con el relay.
+///
+/// `dart:io` cierra por defecto una conexión ociosa a los **15 s**. Como los
+/// ciclos del relay (sondeo de seguridad, presencia en reposo) van cada 30-60 s,
+/// con el valor por defecto **cada petición** abría una conexión nueva y pagaba
+/// un **handshake TLS completo** (varios KB de certificados): el mayor gasto de
+/// datos en reposo. Mantenerla unos minutos la reutiliza y elimina ese coste.
+const Duration kRelayKeepAlive = Duration(minutes: 3);
+
+/// Cliente HTTP con **keep-alive largo** para el relay y el sondeo de latencia.
+///
+/// Se comparte con [NetworkMonitor] para que la petición de latencia reutilice
+/// la misma conexión TLS a Supabase (mismo origen) en lugar de abrir otra.
+http.Client buildKeepAliveClient({Duration idleTimeout = kRelayKeepAlive}) =>
+    IOClient(HttpClient()..idleTimeout = idleTimeout);
+
 /// Construye el [SupabaseClient] del relay con las opciones correctas.
 ///
 /// Nota: `supabase` (Dart puro) **no** persiste la sesión; el
@@ -652,9 +1021,13 @@ SupabaseClient buildSupabaseRelayClient({
   String anonKey = kQbolaSupabaseAnonKey,
   Duration requestTimeout = kRelayRequestTimeout,
   bool autoRefreshToken = true,
+  http.Client? httpClient,
 }) => SupabaseClient(
   url,
   anonKey,
   postgrestOptions: PostgrestClientOptions(requestTimeout: requestTimeout),
   authOptions: AuthClientOptions(autoRefreshToken: autoRefreshToken),
+  // Keep-alive largo: reutiliza la conexión TLS entre peticiones espaciadas
+  // (sondeo de seguridad, presencia) en lugar de renegociar cada vez.
+  httpClient: httpClient ?? buildKeepAliveClient(),
 );

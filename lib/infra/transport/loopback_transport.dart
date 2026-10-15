@@ -5,6 +5,7 @@ import 'package:qbola/domain/models/enums.dart';
 import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/received_envelope.dart';
 import 'package:qbola/domain/models/transport.dart';
 
 /// Red loopback en memoria compartida entre varios [LoopbackTransport].
@@ -57,8 +58,8 @@ final class LoopbackTransport implements Transport {
   final LoopbackNetwork network;
   final int maxEnvelopeSizeBytes;
 
-  final StreamController<Envelope> _incoming =
-      StreamController<Envelope>.broadcast();
+  final StreamController<ReceivedEnvelope> _incoming =
+      StreamController<ReceivedEnvelope>.broadcast();
   final StreamController<TransportLink> _links =
       StreamController<TransportLink>.broadcast();
 
@@ -76,10 +77,11 @@ final class LoopbackTransport implements Transport {
   TransportCapabilities get capabilities => TransportCapabilities(
     maxEnvelopeSizeBytes: maxEnvelopeSizeBytes,
     supportsDiscovery: true,
+    addressesByRecipientHint: true,
   );
 
   @override
-  Stream<Envelope> get incoming => _incoming.stream;
+  Stream<ReceivedEnvelope> get incoming => _incoming.stream;
 
   @override
   Stream<TransportLink> get links => _links.stream;
@@ -127,6 +129,9 @@ final class LoopbackTransport implements Transport {
     if (!_running) {
       return;
     }
-    _incoming.add(envelope);
+    // El loopback no autentica identidad: el origen es el propio transporte.
+    _incoming.add(
+      ReceivedEnvelope(envelope: envelope, origin: TransportKind.loopback),
+    );
   }
 }

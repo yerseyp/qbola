@@ -114,6 +114,26 @@ final class OutboxDrainer implements OutboxScheduler {
     unawaited(tick());
   }
 
+  /// Reanuda **ya** los reintentos en espera (al recuperar la conexión).
+  ///
+  /// Limpia el `nextAttemptAt` pendiente de cada entrada `retryWait` y drena, de
+  /// modo que tras una caída larga no haya que esperar a que venza el backoff.
+  Future<void> resumeNow() async {
+    try {
+      final List<OutboxEntry> waiting = await _outbox.retries(limit: _batchSize);
+      for (final OutboxEntry entry in waiting) {
+        await _outbox.update(entry.copyWith(clearNextAttemptAt: true));
+      }
+    } catch (error) {
+      _diag('resumeNow falló: $error');
+    }
+    if (_ticking) {
+      _kickAgain = true;
+    } else {
+      await tick();
+    }
+  }
+
   @override
   Future<void> tick() async {
     if (_ticking) {
@@ -180,6 +200,9 @@ final class OutboxDrainer implements OutboxScheduler {
       result = await _send(message);
     } catch (error) {
       result = SendError('$error');
+    }
+    if (result is! SendAccepted && result is! SendDelivered) {
+      _diag('envío no aceptado (${base.messageId.value}): $result');
     }
 
     final OutboxEntry next = switch (result) {

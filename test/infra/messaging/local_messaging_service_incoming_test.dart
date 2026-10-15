@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,16 +10,22 @@ import 'package:qbola/core/errors/domain_errors.dart';
 import 'package:qbola/domain/identity/identity_factory.dart';
 import 'package:qbola/domain/identity/identity_material.dart';
 import 'package:qbola/domain/identity/public_identity_id.dart';
+import 'package:qbola/domain/models/call_wake.dart';
 import 'package:qbola/domain/models/contact.dart';
 import 'package:qbola/domain/models/enums.dart';
 import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/envelope_constants.dart'
     show kEnvelopeHeaderBytesV1, kMessageIdBytes;
+import 'package:qbola/domain/models/file_attachment.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/message.dart';
+import 'package:qbola/domain/models/profile_photo.dart'
+    show kProfilePhotoFileName, kProfilePhotoMime;
 import 'package:qbola/domain/models/value_types.dart';
+import 'package:qbola/domain/services/messaging_service.dart';
 import 'package:qbola/infra/codec/envelope_codec_v1.dart';
 import 'package:qbola/infra/codec/envelope_service.dart';
+import 'package:qbola/infra/codec/file_attachment_codec_v1.dart';
 import 'package:qbola/infra/crypto/libsodium_crypto_provider.dart';
 import 'package:qbola/infra/crypto/sodium_loader.dart';
 import 'package:qbola/infra/messaging/local_messaging_service.dart';
@@ -156,6 +163,41 @@ void main() {
     createdAt: clock.now(),
   );
 
+  /// Como [seal] pero con el **cuerpo en bytes** (para adjuntos binarios).
+  Envelope sealBytes({
+    required IdentityMaterial sender,
+    required IdentityMaterial recipient,
+    required MessageId messageId,
+    required ConversationId conversationId,
+    required Uint8List body,
+    required MessageContentType contentType,
+    required int seq,
+  }) => envelopes.seal(
+    senderSigningKey: sender.identity.signingKey,
+    senderSigningSecretKey: sender.signingSecretKey,
+    senderExchangeKey: sender.identity.exchangeKey,
+    senderAlias: sender.identity.alias.value,
+    recipientSigningKey: recipient.identity.signingKey,
+    recipientExchangeKey: recipient.identity.exchangeKey,
+    messageId: messageId,
+    conversationId: conversationId,
+    contentType: contentType,
+    body: body,
+    seq: seq,
+    createdAt: clock.now(),
+  );
+
+  /// Descriptor de adjunto de prueba con el nombre indicado.
+  FileAttachment attachmentNamed(String name) => FileAttachment(
+    fileKey: crypto.secureRandomBytes(kFileAttachmentKeyBytes),
+    nonce: crypto.secureRandomBytes(kFileAttachmentNonceBytes),
+    objectId: crypto.secureRandomBytes(kFileObjectIdBytes),
+    recipientHint: crypto.secureRandomBytes(kFileAttachmentHintBytes),
+    sizeBytes: 512,
+    mimeType: kProfilePhotoMime,
+    name: name,
+  );
+
   int blobFileCount() {
     final Directory d = Directory(
       '${dir.path}${Platform.pathSeparator}$kBlobStoreDirectoryName',
@@ -200,6 +242,68 @@ void main() {
     expect(conv, isNotNull);
     expect(conv!.contactId, peerContact.id);
     expect(conv.lastMessageAt, envelope.createdAt);
+  });
+
+  test('foto de perfil entrante → tipo local propio y no suma no leídos', () async {
+    final ConversationId convId = localConversation();
+    // Primero un mensaje real: crea la conversación con 1 no leído.
+    await service.handleIncoming(
+      seal(
+        sender: peer,
+        recipient: own,
+        messageId: _messageId(60),
+        conversationId: convId,
+        body: 'hola',
+        seq: 1,
+      ),
+    );
+    // Luego la foto de perfil, que viaja como `image`.
+    final MessageId id = _messageId(61);
+    await service.handleIncoming(
+      sealBytes(
+        sender: peer,
+        recipient: own,
+        messageId: id,
+        conversationId: convId,
+        contentType: MessageContentType.image,
+        body: const FileAttachmentCodecV1().encode(
+          attachmentNamed(kProfilePhotoFileName),
+        ),
+        seq: 2,
+      ),
+    );
+
+    final Message? stored = await messages.findById(id);
+    expect(
+      stored?.contentType,
+      MessageContentType.profilePhoto,
+      reason: 'al recibir se reclasifica a su tipo local',
+    );
+    final conv = await conversations.findById(convId);
+    expect(conv?.unreadCount, 1, reason: 'solo el mensaje real cuenta');
+  });
+
+  test('una imagen normal conserva el tipo `image` y suma no leído', () async {
+    final ConversationId convId = localConversation();
+    final MessageId id = _messageId(62);
+    await service.handleIncoming(
+      sealBytes(
+        sender: peer,
+        recipient: own,
+        messageId: id,
+        conversationId: convId,
+        contentType: MessageContentType.image,
+        body: const FileAttachmentCodecV1().encode(
+          attachmentNamed('foto.jpg'),
+        ),
+        seq: 1,
+      ),
+    );
+
+    final Message? stored = await messages.findById(id);
+    expect(stored?.contentType, MessageContentType.image);
+    final conv = await conversations.findById(convId);
+    expect(conv?.unreadCount, 1);
   });
 
   test('ciphertext manipulado → DecryptionFailed, sin persistir', () async {
@@ -272,6 +376,53 @@ void main() {
 
     expect(await messages.byConversation(convId), hasLength(1));
     expect(blobFileCount(), 1);
+  });
+
+  test('sobre kind=call → emite el despertar de llamada (C8.3a)', () async {
+    const String callId = 'llamada-abc-123';
+    final CallWake wake = CallWake(
+      callId: callId,
+      timestampMs: clock.now().toUtc().millisecondsSinceEpoch,
+    );
+    final envelope = seal(
+      sender: peer,
+      recipient: own,
+      messageId: _messageId(21),
+      conversationId: localConversation(),
+      body: utf8.decode(wake.encode()),
+      seq: 1,
+      contentType: MessageContentType.call,
+    );
+
+    final Future<IncomingCallWake> emitted = service.incomingCallWakes.first;
+    await service.handleIncoming(envelope);
+
+    final IncomingCallWake event = await emitted;
+    expect(event.from.id, peerContact.id);
+    expect(event.wake, wake);
+  });
+
+  test('despertar de llamada duplicado → emite una sola vez (C8.3a)', () async {
+    final CallWake wake = CallWake(callId: 'llamada-dup', timestampMs: 1);
+    final envelope = seal(
+      sender: peer,
+      recipient: own,
+      messageId: _messageId(22),
+      conversationId: localConversation(),
+      body: utf8.decode(wake.encode()),
+      seq: 1,
+      contentType: MessageContentType.call,
+    );
+
+    final List<IncomingCallWake> events = <IncomingCallWake>[];
+    final StreamSubscription<IncomingCallWake> sub =
+        service.incomingCallWakes.listen(events.add);
+    await service.handleIncoming(envelope);
+    await service.handleIncoming(envelope); // reenvío del mismo sobre
+    await sub.cancel();
+
+    expect(events, hasLength(1));
+    expect(events.single.wake.callId, 'llamada-dup');
   });
 
   test('sobre para otro destinatario → NotAddressedToMe', () async {
@@ -474,9 +625,43 @@ void main() {
     await reopened.close();
   });
 
+  test('mismo (conversationId, seq) con ids distintos → ambos persisten', () async {
+    // `seq` **no** es clave de unicidad: es orden lógico por emisor. Un emisor
+    // con el contador reiniciado (o el otro participante) puede repetir `seq`, y
+    // el mensaje debe guardarse igualmente. Antes esto rompía la recepción en
+    // bucle (P0): el sobre no se persistía ni se acusaba.
+    final ConversationId convId = localConversation();
+    final MessageId first = _messageId(10);
+    final MessageId second = _messageId(20);
+
+    await service.handleIncoming(
+      seal(
+        sender: peer,
+        recipient: own,
+        messageId: first,
+        conversationId: convId,
+        body: 'primera',
+        seq: 5,
+      ),
+    );
+    await service.handleIncoming(
+      seal(
+        sender: peer,
+        recipient: own,
+        messageId: second,
+        conversationId: convId,
+        body: 'segunda',
+        seq: 5,
+      ),
+    );
+
+    expect(await messages.findById(first), isNotNull);
+    expect(await messages.findById(second), isNotNull);
+    expect(await messages.byConversation(convId), hasLength(2));
+  });
+
   test('fallo de persistencia → rollback y blob compensado', () async {
     final ConversationId convId = localConversation();
-    // Primero un mensaje con seq 5.
     await service.handleIncoming(
       seal(
         sender: peer,
@@ -490,26 +675,40 @@ void main() {
     final int blobsAfterFirst = blobFileCount();
     expect(blobsAfterFirst, 1);
 
-    // Segundo mensaje, distinto id, mismo (conversationId, seq) → viola la
-    // restricción UNIQUE(conversationId, seq) → la transacción falla.
-    final MessageId collidingId = _messageId(50);
+    // Se cierra el almacén para forzar el fallo de la transacción de
+    // persistencia (tras dejar de ser `seq` una clave única, no hay otra forma
+    // determinista de provocarlo).
+    await store.close();
+    final MessageId failingId = _messageId(50);
     await expectLater(
       service.handleIncoming(
         seal(
           sender: peer,
           recipient: own,
-          messageId: collidingId,
+          messageId: failingId,
           conversationId: convId,
-          body: 'colisión',
-          seq: 5,
+          body: 'no debe quedar',
+          seq: 6,
         ),
       ),
       throwsA(anything),
     );
 
-    // Sin estado parcial: ni el mensaje ni su blob sobreviven.
-    expect(await messages.findById(collidingId), isNull);
-    expect(await messages.byConversation(convId), hasLength(1));
+    // Compensación: el blob escrito para el intento fallido se elimina.
     expect(blobFileCount(), blobsAfterFirst);
+
+    // Y no quedó estado parcial en la base.
+    final SqliteLocalStore reopened = SqliteLocalStore(
+      directory: dir,
+      keyStore: keyStore,
+      crypto: crypto,
+    );
+    await reopened.initialize();
+    final DriftMessageRepository reopenedMessages = DriftMessageRepository(
+      reopened.database,
+    );
+    expect(await reopenedMessages.findById(failingId), isNull);
+    expect(await reopenedMessages.byConversation(convId), hasLength(1));
+    await reopened.close();
   });
 }

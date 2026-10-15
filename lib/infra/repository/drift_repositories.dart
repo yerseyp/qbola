@@ -1,14 +1,15 @@
 import 'package:drift/drift.dart';
 import 'package:qbola/core/errors/domain_errors.dart';
+import 'package:qbola/domain/contracts/quarantine_repository.dart';
 import 'package:qbola/domain/contracts/receipt_repository.dart';
 import 'package:qbola/domain/contracts/repositories.dart';
 import 'package:qbola/domain/models/conversation.dart';
 import 'package:qbola/domain/models/enums.dart';
-import 'package:qbola/domain/models/envelope_constants.dart' show messageContentTypeFromWire, messageContentTypeToWire;
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/message.dart';
 import 'package:qbola/domain/models/outbox_entry.dart';
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/quarantined_envelope.dart';
 import 'package:qbola/domain/models/receipts.dart';
 import 'package:qbola/domain/models/routing.dart';
 import 'package:qbola/domain/models/trust_event.dart';
@@ -21,6 +22,9 @@ int _ms(DateTime value) => value.toUtc().millisecondsSinceEpoch;
 
 DateTime _date(int millis) =>
     DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+
+/// Milisegundos UTC de [value], o `null` si [value] es `null`.
+int? _msOrNull(DateTime? value) => value == null ? null : _ms(value);
 
 /// Implementación de [ConversationRepository] sobre la base de datos local.
 final class DriftConversationRepository implements ConversationRepository {
@@ -141,6 +145,13 @@ final class DriftMessageRepository implements MessageRepository {
         .go();
   }
 
+  @override
+  Future<void> deleteById(MessageId id) async {
+    await (_db.delete(
+      _db.messages,
+    )..where((Messages t) => t.id.equals(id.value))).go();
+  }
+
   MessageRow _toRow(Message m) => MessageRow(
     id: m.id.value,
     conversationId: m.conversationId.value,
@@ -149,7 +160,7 @@ final class DriftMessageRepository implements MessageRepository {
     seq: m.seq,
     createdAt: _ms(m.createdAt),
     expiresAt: m.expiresAt == null ? null : _ms(m.expiresAt!),
-    contentType: messageContentTypeToWire(m.contentType),
+    contentType: messageContentTypeToLocal(m.contentType),
     payloadRefId: m.payloadRef?.id,
     payloadRefType: m.payloadRef?.contentType,
     payloadRefSize: m.payloadRef?.sizeBytes,
@@ -164,7 +175,7 @@ final class DriftMessageRepository implements MessageRepository {
     seq: r.seq,
     createdAt: _date(r.createdAt),
     expiresAt: r.expiresAt == null ? null : _date(r.expiresAt!),
-    contentType: messageContentTypeFromWire(r.contentType),
+    contentType: messageContentTypeFromLocal(r.contentType),
     payloadRef: _payloadRef(r),
     replyTo: r.replyTo == null ? null : MessageId(r.replyTo!),
   );
@@ -251,6 +262,19 @@ final class DriftOutboxRepository implements OutboxRepository {
   }
 
   @override
+  Future<List<OutboxEntry>> retries({int limit = 50}) async {
+    final List<OutboxRow> rows =
+        await (_db.select(_db.outbox)
+              ..where(
+                (Outbox t) =>
+                    t.state.equals(outboxStateToWire(OutboxState.retryWait)),
+              )
+              ..limit(limit))
+            .get();
+    return rows.map(_toDomain).toList(growable: false);
+  }
+
+  @override
   Future<OutboxEntry?> findByMessageId(MessageId messageId) async {
     final OutboxRow? row =
         await (_db.select(_db.outbox)
@@ -261,8 +285,28 @@ final class DriftOutboxRepository implements OutboxRepository {
   }
 
   @override
+  Future<List<OutboxEntry>> all() async {
+    final List<OutboxRow> rows = await _db.select(_db.outbox).get();
+    return rows.map(_toDomain).toList(growable: false);
+  }
+
+  @override
   Future<void> update(OutboxEntry entry) async {
-    await _db.into(_db.outbox).insertOnConflictUpdate(_toRow(entry));
+    // `insertOnConflictUpdate` con una data class trata los `null` como
+    // "absent" y **no** limpia columnas nulables (p. ej. `nextAttemptAt` al
+    // reanudar reintentos). Un companion explícito con `Value(null)` sí las
+    // escribe como NULL.
+    await (_db.update(
+      _db.outbox,
+    )..where((Outbox t) => t.messageId.equals(entry.messageId.value))).write(
+      OutboxCompanion(
+        state: Value(outboxStateToWire(entry.state)),
+        attempts: Value(entry.attempts),
+        priority: Value(entry.priority),
+        nextAttemptAt: Value(_msOrNull(entry.nextAttemptAt)),
+        expiresAt: Value(_msOrNull(entry.expiresAt)),
+      ),
+    );
   }
 
   @override
@@ -437,5 +481,89 @@ final class DriftTrustEventRepository implements TrustEventRepository {
     type: trustEventTypeFromWire(r.type),
     at: _date(r.at),
     details: r.details,
+  );
+}
+
+/// Implementación de [QuarantineRepository] sobre la base de datos local (P0.2).
+///
+/// Los bytes guardados son el sobre tal cual (ciphertext E2EE); la BD está
+/// cifrada con SQLCipher, así que también quedan cifrados en reposo.
+final class DriftQuarantineRepository implements QuarantineRepository {
+  DriftQuarantineRepository(this._db);
+
+  final QbolaDatabase _db;
+
+  @override
+  Future<void> save(QuarantinedEnvelope item) async {
+    await _db
+        .into(_db.quarantineEnvelopes)
+        .insertOnConflictUpdate(_toRow(item));
+  }
+
+  @override
+  Future<void> update(QuarantinedEnvelope item) async {
+    await _db
+        .into(_db.quarantineEnvelopes)
+        .insertOnConflictUpdate(_toRow(item));
+  }
+
+  @override
+  Future<List<QuarantinedEnvelope>> all() async {
+    final List<QuarantineEnvelopeRow> rows =
+        await _db.select(_db.quarantineEnvelopes).get();
+    return rows.map(_toDomain).toList(growable: false);
+  }
+
+  @override
+  Future<void> delete(EnvelopeId id) async {
+    await (_db.delete(
+      _db.quarantineEnvelopes,
+    )..where((QuarantineEnvelopes t) => t.envelopeId.equals(id.value))).go();
+  }
+
+  @override
+  Future<void> deleteExpired(DateTime now) async {
+    final int nowMs = _ms(now);
+    await (_db.delete(
+      _db.quarantineEnvelopes,
+    )..where((QuarantineEnvelopes t) => t.quarantineExpiresAt.isSmallerOrEqualValue(nowMs))).go();
+  }
+
+  @override
+  Future<void> clear() async {
+    await _db.delete(_db.quarantineEnvelopes).go();
+  }
+
+  QuarantineEnvelopeRow _toRow(QuarantinedEnvelope q) => QuarantineEnvelopeRow(
+    envelopeId: q.id.value,
+    payload: q.payload,
+    sizeBytes: q.sizeBytes,
+    senderHint: q.senderHint,
+    reason: q.reason,
+    envelopeExpiresAt: _msOrNull(q.envelopeExpiresAt),
+    firstSeenAt: _ms(q.firstSeenAt),
+    lastAttemptAt: _ms(q.lastAttemptAt),
+    attempts: q.attempts,
+    appBuild: q.appBuild,
+    lastRetryBuild: q.lastRetryBuild,
+    identityFingerprint: q.identityFingerprint,
+    quarantineExpiresAt: _ms(q.quarantineExpiresAt),
+  );
+
+  QuarantinedEnvelope _toDomain(QuarantineEnvelopeRow r) => QuarantinedEnvelope(
+    id: EnvelopeId(r.envelopeId),
+    payload: r.payload,
+    reason: r.reason,
+    senderHint: r.senderHint,
+    envelopeExpiresAt: r.envelopeExpiresAt == null
+        ? null
+        : _date(r.envelopeExpiresAt!),
+    firstSeenAt: _date(r.firstSeenAt),
+    lastAttemptAt: _date(r.lastAttemptAt),
+    attempts: r.attempts,
+    appBuild: r.appBuild,
+    lastRetryBuild: r.lastRetryBuild,
+    identityFingerprint: r.identityFingerprint,
+    quarantineExpiresAt: _date(r.quarantineExpiresAt),
   );
 }

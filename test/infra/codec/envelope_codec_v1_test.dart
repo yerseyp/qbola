@@ -154,12 +154,16 @@ void main() {
       expect(codec.decode(bytes), payload);
     });
 
-    test('mapa contentType congelado: 0 y 7..255 son inválidos', () {
+    test('mapa contentType: 1..7 y 8 (receipt) válidos; 0 y 9..255 inválidos', () {
       expect(messageContentTypeToWire(MessageContentType.text), 1);
       expect(messageContentTypeToWire(MessageContentType.contact), 6);
+      expect(messageContentTypeToWire(MessageContentType.call), 7);
+      expect(messageContentTypeToWire(MessageContentType.receipt), 8);
       expect(messageContentTypeFromWire(1), MessageContentType.text);
+      expect(messageContentTypeFromWire(7), MessageContentType.call);
+      expect(messageContentTypeFromWire(8), MessageContentType.receipt);
       expect(() => messageContentTypeFromWire(0), throwsA(isA<InvalidPayload>()));
-      expect(() => messageContentTypeFromWire(7), throwsA(isA<InvalidPayload>()));
+      expect(() => messageContentTypeFromWire(9), throwsA(isA<InvalidPayload>()));
       expect(() => messageContentTypeFromWire(255), throwsA(isA<InvalidPayload>()));
     });
   });

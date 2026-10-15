@@ -2,6 +2,7 @@ import 'package:qbola/domain/models/enums.dart';
 import 'package:qbola/domain/models/envelope.dart';
 import 'package:qbola/domain/models/identifiers.dart';
 import 'package:qbola/domain/models/peer_ref.dart';
+import 'package:qbola/domain/models/received_envelope.dart';
 import 'package:qbola/domain/models/transport.dart';
 
 /// Puerto de transporte.
@@ -20,8 +21,9 @@ abstract class Transport {
   /// Capacidades declaradas.
   TransportCapabilities get capabilities;
 
-  /// Envelopes entrantes por este transporte.
-  Stream<Envelope> get incoming;
+  /// Sobres entrantes por este transporte, **con el origen y la identidad
+  /// autenticada** que fija el propio transporte (C9.18).
+  Stream<ReceivedEnvelope> get incoming;
 
   /// Enlaces activos observados por este transporte.
   Stream<TransportLink> get links;
@@ -44,8 +46,19 @@ abstract class TransportManager {
   /// Transportes registrados.
   List<Transport> get transports;
 
-  /// Envelopes entrantes agregados de todos los transportes.
-  Stream<Envelope> get incoming;
+  /// Sobres entrantes agregados de todos los transportes, **conservando el
+  /// origen** de cada uno (C9.18).
+  Stream<ReceivedEnvelope> get incoming;
+
+  /// `true` si algún transporte registrado **no depende de Internet**
+  /// (Nearby/BLE/LAN). Cuando es `true`, la entrega no debe condicionarse a que
+  /// haya Internet: el envío se intenta y, si no hay ningún peer cerca, el
+  /// transporte devuelve `SendUnreachable` y el backoff del `OutboxDrainer` se
+  /// encarga del reintento.
+  ///
+  /// Nota (C9.2): hoy refleja el **registro** del transporte, no la
+  /// disponibilidad real de peers. El descubrimiento deberá refinarlo.
+  bool get hasOfflineTransport;
 
   Future<void> start();
 

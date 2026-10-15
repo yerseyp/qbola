@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.5+7001
 
 environment:
   sdk: ^3.12.0
@@ -76,10 +76,50 @@ dependencies:
 
   # Nombre y modelo del dispositivo para Seguridad → Dispositivos y sesiones.
   device_info_plus: ^13.3.0
+
+  # Build de la app (revalidación de la cuarentena tras actualizar, P0.2).
+  package_info_plus: ^10.2.2
   supabase: ^2.16.2
+  # Cliente HTTP del relay: se inyecta uno con keep-alive largo para reutilizar
+  # la conexión TLS entre sondeos (ahorro de datos; ver buildKeepAliveClient).
+  http: ^1.6.0
   record: ^7.1.1
   just_audio: ^0.10.6
   flutter_local_notifications: ^22.3.1
+  firebase_core: ^4.15.0
+  firebase_messaging: ^16.7.0
+  flutter_webrtc: ^1.6.2+hotfix.3
+  wakelock_plus: ^1.8.0
+  audio_session: ^0.2.4
+  file_picker: ^13.1.0
+  # Panel de adjuntos (Fase 3): vista previa **real** de cámara dentro de la app
+  # y captura de foto. Es el plugin oficial de Flutter; el permiso CAMERA ya está
+  # declarado (se usaba para el escáner QR). `image_picker` solo abre la app
+  # Cámara del sistema, sin vista previa integrada.
+  camera: ^0.11.0
+  # Panel de adjuntos (Fase 4): acceso a la galería del dispositivo con
+  # **miniaturas reales** y paginación (no carga los originales en memoria).
+  # Requiere permiso de fotos/vídeos (parcial en Android 14+).
+  photo_manager: ^3.7.0
+  # Panel de adjuntos (Fase 4): generación de **miniaturas** al enviar (imagen
+  # redimensionada; el primer fotograma del vídeo lo aporta `photo_manager`).
+  # Se promueve de dev_dependencies a dependencias de la app.
+  image: ^4.10.1
+  open_filex: ^4.7.0
+  video_player: ^2.14.1
+  connectivity_plus: ^7.3.1
+
+  # Render de PDF para el visor interno (FV3). Licencia MIT; usa pdfium nativo.
+  # Ver docs/qbola-file-experience.md.
+  pdfx: ^2.11.0
+
+  # Parseo de Office para los visores internos (FV5: DOCX/XLSX/PPTX). OOXML es
+  # un ZIP de XML, así que basta `archive` (zip) + `xml`. Ya estaban resueltas
+  # como transitivas; se declaran directas para poder importarlas.
+  # Ver docs/fv5-office-viewers.md.
+  archive: ^4.3.0
+  xml: ^7.0.1
+  flutter_svg: ^2.3.0
 
 dev_dependencies:
   flutter_test:
@@ -109,12 +149,8 @@ dev_dependencies:
   # Permite ejecutar el núcleo (lib/core y lib/domain) con `dart test`,
   # sin Flutter ni emulador. Ver docs/p0-esqueleto-y-contratos.md.
   test: ^1.25.0
-  image: ^4.10.1
   flutter_launcher_icons: ^0.14.4
   flutter_native_splash: ^2.4.8
-
-  # Cliente HTTP falso (MockClient) para los tests de contrato del relay (3.4).
-  http: ^1.6.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

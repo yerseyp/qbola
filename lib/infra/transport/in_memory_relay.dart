@@ -61,9 +61,8 @@ final class InMemoryRelay {
   }
 
   /// Push de nuevos sobres para [hint].
-  Stream<Envelope> watch(EnvelopeHint hint) => _inserts.stream.where(
-    (Envelope e) => e.recipientHint == hint,
-  );
+  Stream<Envelope> watch(EnvelopeHint hint) =>
+      _inserts.stream.where((Envelope e) => e.recipientHint == hint);
 
   /// Elimina todos los sobres caducados de todos los buzones.
   void prune() {
@@ -86,6 +85,8 @@ final class InMemoryRelay {
 /// Simula la comunicación A → relay → B sin sockets, igual que
 /// `LoopbackNetwork` en P0. El relay es ciego: solo ve bytes.
 final class InMemoryRelayClient implements RelayClient {
+  @override
+  Future<void> prepareSession() async {}
   InMemoryRelayClient({
     required InMemoryRelay relay,
     required EnvelopeHint ownHint,
@@ -160,5 +161,10 @@ final class InMemoryRelayClient implements RelayClient {
   @override
   Future<void> ack(EnvelopeId envelopeId) async {
     _relay.ack(_ownHint, envelopeId);
+  }
+
+  @override
+  Future<void> registerPushToken(String? token) async {
+    // El relay en memoria no tiene avisos push: no hay nada que registrar.
   }
 }

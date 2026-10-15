@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:qbola/domain/models/nearby_authorization.dart';
 import 'package:qbola/infra/storage/settings_store.dart';
 
 /// Tamaño de texto de la interfaz.
@@ -91,6 +92,23 @@ enum OnlineVisibility {
   final String description;
 }
 
+/// Tono de llamada (Ajustes → Personalizar).
+///
+/// Se usa como *ringback* en las llamadas salientes y como *ringtone* en las
+/// entrantes. El usuario puede cambiarlo; la elección se persiste.
+enum CallRingtone {
+  clasico('Clásico', 'assets/sounds/old-phone-ringtone-version-3.mp3'),
+  notificacion('Notificación', 'assets/sounds/notificacion.mp3');
+
+  const CallRingtone(this.label, this.asset);
+
+  /// Etiqueta visible al usuario.
+  final String label;
+
+  /// Asset de audio del tono.
+  final String asset;
+}
+
 /// Preferencias de la aplicación, con persistencia en disco.
 ///
 /// Si se construye sin [SettingsStore] (p. ej. en tests) funciona solo en
@@ -119,6 +137,17 @@ final class SettingsController extends ChangeNotifier {
   static const String chatBackgroundPathKey = 'chat_background_path';
   static const String mutedContactsKey = 'muted_contacts';
   static const String networkIndicatorPosKey = 'network_indicator_pos';
+  static const String callRingtoneKey = 'call_ringtone';
+
+  /// HUD de diagnóstico (latencia/tráfico y capacidades) sobre la app.
+  static const String networkHudKey = 'network_hud';
+
+  /// Relay cercano (C9.7): permitir que otros usen este dispositivo y quién.
+  static const String nearbyRelayEnabledKey = 'nearby_relay_enabled';
+  static const String nearbyRelayAudienceKey = 'nearby_relay_audience';
+
+  /// Red local / Nearby (C9.15): descubrir y usar dispositivos QBola cercanos.
+  static const String nearbyEnabledKey = 'nearby_enabled';
 
   final SettingsStore? _store;
 
@@ -142,6 +171,20 @@ final class SettingsController extends ChangeNotifier {
   String _chatBackgroundPath = '';
   Set<String> _mutedContacts = <String>{};
   Offset? _networkIndicatorPos;
+  CallRingtone _callRingtone = CallRingtone.clasico;
+
+  /// HUD de diagnóstico. **Apagado por defecto**: es información de desarrollo
+  /// (latencia, tráfico, capacidades) que no debe verse en el uso normal.
+  bool _networkHud = false;
+
+  /// Relay cercano (C9.7). **Apagado y cerrado por defecto**: no hay acceso
+  /// abierto (spec §7).
+  bool _nearbyRelayEnabled = false;
+  RelayAudience _nearbyRelayAudience = RelayAudience.nobody;
+
+  /// Red local / Nearby (C9.15). **Apagado por defecto**: descubrir y anunciar la
+  /// identidad en la LAN es una decisión explícita del usuario (spec §7).
+  bool _nearbyEnabled = false;
 
   /// Modo de color activo (Sistema / Claro / Oscuro).
   ThemeMode get themeMode => _themeMode;
@@ -205,6 +248,22 @@ final class SettingsController extends ChangeNotifier {
   /// derecha por defecto.
   Offset? get networkIndicatorPos => _networkIndicatorPos;
 
+  /// Tono de llamada elegido por el usuario.
+  CallRingtone get callRingtone => _callRingtone;
+
+  /// Si se muestra el HUD de diagnóstico (latencia/tráfico) sobre la app.
+  bool get networkHud => _networkHud;
+
+  /// Si este dispositivo puede actuar como **relay cercano** (transportar
+  /// mensajes de otros cuando no tengan Internet).
+  bool get nearbyRelayEnabled => _nearbyRelayEnabled;
+
+  /// Quién puede usar este dispositivo como relay cercano.
+  RelayAudience get nearbyRelayAudience => _nearbyRelayAudience;
+
+  /// Si Qbolá descubre y usa dispositivos QBola cercanos por red local (Nearby).
+  bool get nearbyEnabled => _nearbyEnabled;
+
   /// Carga las preferencias guardadas.
   ///
   /// Nunca lanza: si el almacén falla, se mantienen los valores por defecto
@@ -215,38 +274,41 @@ final class SettingsController extends ChangeNotifier {
       return;
     }
     try {
-      _themeMode = _themeModeFromWire(await store.readValue(themeModeKey));
-      _textSize = _textSizeFromWire(await store.readValue(textSizeKey));
-      _sendOnEnter = await store.readValue(sendOnEnterKey) != 'false';
-      _messagePreview = await store.readValue(messagePreviewKey) != 'false';
-      _notifyMessages = await store.readValue(notifyMessagesKey) != 'false';
-      _notifyNewContacts =
-          await store.readValue(notifyNewContactsKey) != 'false';
-      _notifyContactRequests =
-          await store.readValue(notifyContactRequestsKey) != 'false';
-      _notifySecurity = await store.readValue(notifySecurityKey) != 'false';
-      _notifySound = await store.readValue(notifySoundKey) != 'false';
-      _autoLockDelay = _autoLockFromWire(await store.readValue(autoLockKey));
-      _contactPolicy = _contactPolicyFromWire(
-        await store.readValue(contactPolicyKey),
+      // PE2: una sola lectura + un solo `jsonDecode` del archivo (antes: una
+      // lectura completa por cada clave).
+      final Map<String, Object?> values = await store.readAll();
+      String? read(String key) {
+        final Object? value = values[key];
+        return value is String ? value : null;
+      }
+
+      _themeMode = _themeModeFromWire(read(themeModeKey));
+      _textSize = _textSizeFromWire(read(textSizeKey));
+      _sendOnEnter = read(sendOnEnterKey) != 'false';
+      _messagePreview = read(messagePreviewKey) != 'false';
+      _notifyMessages = read(notifyMessagesKey) != 'false';
+      _notifyNewContacts = read(notifyNewContactsKey) != 'false';
+      _notifyContactRequests = read(notifyContactRequestsKey) != 'false';
+      _notifySecurity = read(notifySecurityKey) != 'false';
+      _notifySound = read(notifySoundKey) != 'false';
+      _autoLockDelay = _autoLockFromWire(read(autoLockKey));
+      _contactPolicy = _contactPolicyFromWire(read(contactPolicyKey));
+      _readReceipts = read(readReceiptsKey) != 'false';
+      _onlineVisibility = _onlineVisibilityFromWire(read(onlineVisibilityKey));
+      _mediaImages = read(mediaImagesKey) != 'false';
+      _mediaVideos = read(mediaVideosKey) != 'false';
+      _mediaAudio = read(mediaAudioKey) != 'false';
+      _chatBackground = _chatBackgroundFromWire(read(chatBackgroundKey));
+      _chatBackgroundPath = read(chatBackgroundPathKey) ?? '';
+      _mutedContacts = _mutedContactsFromWire(read(mutedContactsKey));
+      _networkIndicatorPos = _offsetFromWire(read(networkIndicatorPosKey));
+      _callRingtone = _callRingtoneFromWire(read(callRingtoneKey));
+      _networkHud = read(networkHudKey) == 'true';
+      _nearbyRelayEnabled = read(nearbyRelayEnabledKey) == 'true';
+      _nearbyRelayAudience = _relayAudienceFromWire(
+        read(nearbyRelayAudienceKey),
       );
-      _readReceipts = await store.readValue(readReceiptsKey) != 'false';
-      _onlineVisibility = _onlineVisibilityFromWire(
-        await store.readValue(onlineVisibilityKey),
-      );
-      _mediaImages = await store.readValue(mediaImagesKey) != 'false';
-      _mediaVideos = await store.readValue(mediaVideosKey) != 'false';
-      _mediaAudio = await store.readValue(mediaAudioKey) != 'false';
-      _chatBackground = _chatBackgroundFromWire(
-        await store.readValue(chatBackgroundKey),
-      );
-      _chatBackgroundPath = await store.readValue(chatBackgroundPathKey) ?? '';
-      _mutedContacts = _mutedContactsFromWire(
-        await store.readValue(mutedContactsKey),
-      );
-      _networkIndicatorPos = _offsetFromWire(
-        await store.readValue(networkIndicatorPosKey),
-      );
+      _nearbyEnabled = read(nearbyEnabledKey) == 'true';
       notifyListeners();
     } on Object {
       // Se mantienen los valores por defecto.
@@ -461,6 +523,56 @@ final class SettingsController extends ChangeNotifier {
     );
   }
 
+  /// Cambia el tono de llamada y lo persiste.
+  Future<void> setCallRingtone(CallRingtone value) async {
+    if (value == _callRingtone) {
+      return;
+    }
+    _callRingtone = value;
+    notifyListeners();
+    await _persist(callRingtoneKey, value.name);
+  }
+
+  /// Muestra u oculta el HUD de diagnóstico y lo persiste.
+  Future<void> setNetworkHud(bool value) async {
+    if (value == _networkHud) {
+      return;
+    }
+    _networkHud = value;
+    notifyListeners();
+    await _persist(networkHudKey, value.toString());
+  }
+
+  /// Activa o desactiva el relay cercano y lo persiste.
+  Future<void> setNearbyRelayEnabled(bool value) async {
+    if (value == _nearbyRelayEnabled) {
+      return;
+    }
+    _nearbyRelayEnabled = value;
+    notifyListeners();
+    await _persist(nearbyRelayEnabledKey, value.toString());
+  }
+
+  /// Cambia quién puede usar este dispositivo como relay y lo persiste.
+  Future<void> setNearbyRelayAudience(RelayAudience value) async {
+    if (value == _nearbyRelayAudience) {
+      return;
+    }
+    _nearbyRelayAudience = value;
+    notifyListeners();
+    await _persist(nearbyRelayAudienceKey, value.name);
+  }
+
+  /// Activa o desactiva la red local (Nearby) y lo persiste.
+  Future<void> setNearbyEnabled(bool value) async {
+    if (value == _nearbyEnabled) {
+      return;
+    }
+    _nearbyEnabled = value;
+    notifyListeners();
+    await _persist(nearbyEnabledKey, value.toString());
+  }
+
   Future<void> _persist(String key, String value) async {
     try {
       await _store?.writeValue(key, value);
@@ -522,6 +634,24 @@ final class SettingsController extends ChangeNotifier {
       }
     }
     return ChatBackground.none;
+  }
+
+  static CallRingtone _callRingtoneFromWire(String? value) {
+    for (final CallRingtone option in CallRingtone.values) {
+      if (option.name == value) {
+        return option;
+      }
+    }
+    return CallRingtone.clasico;
+  }
+
+  static RelayAudience _relayAudienceFromWire(String? value) {
+    for (final RelayAudience option in RelayAudience.values) {
+      if (option.name == value) {
+        return option;
+      }
+    }
+    return RelayAudience.nobody;
   }
 
   /// Lee la lista de contactos silenciados; tolera valores corruptos.

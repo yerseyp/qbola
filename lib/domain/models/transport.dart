@@ -9,6 +9,7 @@ final class TransportCapabilities {
     this.supportsBackground = false,
     this.isReliable = true,
     this.supportsDiscovery = false,
+    this.addressesByRecipientHint = false,
   });
 
   /// Tamaño máximo de envelope admitido, en bytes.
@@ -26,6 +27,13 @@ final class TransportCapabilities {
   /// Ofrece descubrimiento de peers.
   final bool supportsDiscovery;
 
+  /// El transporte se direcciona por el `recipientHint` del propio sobre y **no**
+  /// necesita una dirección de peer resuelta (p. ej. el relay store-and-forward).
+  ///
+  /// Cuando es `false` (p. ej. LAN/Nearby), el `TransportManager` solo lo usará
+  /// si conoce una dirección para el destinatario (ver `PeerDirectory`).
+  final bool addressesByRecipientHint;
+
   @override
   bool operator ==(Object other) =>
       other is TransportCapabilities &&
@@ -33,7 +41,8 @@ final class TransportCapabilities {
       other.requiresInternet == requiresInternet &&
       other.supportsBackground == supportsBackground &&
       other.isReliable == isReliable &&
-      other.supportsDiscovery == supportsDiscovery;
+      other.supportsDiscovery == supportsDiscovery &&
+      other.addressesByRecipientHint == addressesByRecipientHint;
 
   @override
   int get hashCode => Object.hash(
@@ -42,6 +51,7 @@ final class TransportCapabilities {
     supportsBackground,
     isReliable,
     supportsDiscovery,
+    addressesByRecipientHint,
   );
 
   @override

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo de los botones de la notificación de llamada (C7.3): solo se pinta
+     al pulsar. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true" android:drawable="@drawable/bg_call_button_pressed" />
+    <item android:drawable="@android:color/transparent" />
+</selector>

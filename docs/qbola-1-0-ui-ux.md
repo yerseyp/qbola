@@ -72,7 +72,7 @@ estas ramas, no al mismo nivel.
 |---|---|---|---|
 | Chats | `chat_bubble_outline` | `chat_bubble` | Conversaciones (pantalla principal) |
 | Contactos | `people_outline` | `people` | Lista de contactos y alta |
-| Llamadas | `call_outlined` | `call` | Llamadas (vacío hasta la mensajería) |
+| Llamadas | `call_outlined` | `call` | Llamadas 1:1 (la llamada de voz ya funciona desde el chat; falta el historial) |
 | Grupos | `groups_outlined` | `groups` | Grupos (vacío hasta la mensajería) |
 
 Reglas:
@@ -100,9 +100,10 @@ Reglas:
 muestra a la derecha el **icono de llamada** y el **menú ⋮**:
 
 - **Llamada** (`call_outlined`): abre la pantalla de llamada con el nombre del
-  contacto y los controles **altavoz**, **vídeo**, **silencio** y **finalizar**
-  (el transporte de llamadas aún no existe; la pantalla es el marco de la
-  experiencia).
+  contacto y los controles **altavoz**, **silencio** y **colgar**. La **llamada
+  de voz 1:1 funciona** (WebRTC P2P + señalización E2EE por Supabase Realtime);
+  el **vídeo** y la llamada en **segundo plano** son fases posteriores. Detalle
+  en [p2-6-llamadas-voz.md](p2-6-llamadas-voz.md).
 - **Menú ⋮** (hoja inferior "Opciones del chat"): **Estilos del chat** (fondo de
   la conversación, reutiliza Ajustes → Personalizar) · **Ver la multimedia** ·
   **Silenciar / Reactivar notificaciones** · **Ver contacto** · **Más**.
@@ -115,29 +116,47 @@ muestra a la derecha el **icono de llamada** y el **menú ⋮**:
   - *Silenciar notificaciones* se guarda por contacto y **ya se respeta**: un
     contacto silenciado no suena ni muestra aviso del sistema.
 
-**Control de red (velocidad + datos).** Un indicador **flotante y arrastrable**
-muestra la **velocidad de conexión** (latencia real medida contra el relay, en
-ms, con icono/color según calidad: Excelente · Buena · Débil · Sin conexión) y
-los **MB intercambiados con el relay**. Vive en el overlay raíz, así que se ve
-**sobre toda la app** (Chats, conversaciones, Ajustes, perfil…) y no depende de
-la barra superior de cada pantalla. **Cambia de contexto solo**: muestra el
-total de todos los chats y, al abrir una conversación, pasa a los MB **de esa
-conversación** (lo publica la pantalla de chat). Se arrastra con el dedo; la
-posición queda guardada (normalizada, para adaptarse a cualquier pantalla) y se
-aplica en el siguiente arranque. No aparece durante el onboarding: hasta que el
-monitor arranca no hay nada que medir. El contador son los bytes de los sobres
-cifrados (ida y vuelta); la latencia se sondea periódicamente contra el backend.
+**Control de red (velocidad + datos).** Un indicador **flotante y arrastrable**,
+**sin fondo** (solo el texto, con un halo del color de la superficie para que se
+lea sobre cualquier contenido). Primera línea: **velocidad de conexión** (latencia
+real medida contra el relay, en ms) y **MB intercambiados con el relay**.
+Segunda línea, en letra pequeña: el veredicto de qué se puede hacer —**Vídeo ·
+Llamada · Audio · Texto**— coloreado en **verde** (disponible), **naranja**
+(justo) o **rojo** (no recomendado), derivado de la latencia (más retardo,
+menos aguanta lo interactivo). **Tocar** abre el detalle: velocidad y calidad,
+enviados/recibidos, los MB de esta conversación y el veredicto de cada medio.
+Vive en el overlay raíz, así que se ve **sobre toda la app** (Chats,
+conversaciones, Ajustes, perfil…) y no depende de la barra superior de cada
+pantalla. **Cambia de contexto solo**: muestra el total de todos los chats y, al
+abrir una conversación, pasa a los MB **de esa conversación** (lo publica la
+pantalla de chat). Se arrastra con el dedo; la posición queda guardada
+(normalizada, para adaptarse a cualquier pantalla) y se aplica en el siguiente
+arranque. No aparece durante el onboarding: hasta que el monitor arranca no hay
+nada que medir. El contador son los bytes de los sobres cifrados (ida y vuelta);
+la latencia se sondea periódicamente contra el backend.
 
 **Notificaciones.** Cuando llega un mensaje nuevo, Qbolá hace tres cosas a la
 vez: **marca la conversación** con un contador de no leídos (visible en la lista
 de Chats y en el globo de la burbuja), reproduce el **sonido de aviso**
 (`assets/sounds/notificacion.mp3`, reproducción propia vía `just_audio`) y
 muestra un **aviso del sistema** tipo *heads-up* con el alias del contacto
-(`flutter_local_notifications`). Todo respeta los ajustes: si *Notificaciones*
+(`flutter_local_notifications`), cuyo **número** (el globo sobre el icono de la
+app) es el de mensajes sin leer. Todo respeta los ajustes: si *Notificaciones*
 está apagado o el contacto está silenciado, no suena ni aparece el aviso;
-*Sonido* controla solo el audio. El contador baja a cero al **abrir el chat** (o
-al recibir con la conversación abierta). El canal del sistema va sin sonido para
-no duplicarlo con el de la app.
+*Sonido* controla solo el audio. Cada conversación tiene **un único aviso** (id
+estable por contacto): los mensajes siguientes lo actualizan en vez de apilar
+uno nuevo, y al **abrir y leer el chat se retira**, con lo que el globo vuelve a
+cero. Si el mensaje llega al chat que se está mirando, no se muestra aviso. El
+canal del sistema va sin sonido para no duplicarlo con el de la app.
+
+**Con la app cerrada** no queda ningún proceso consultando el buzón, así que el
+aviso llega por **push ciego** (Firebase Cloud Messaging): el relay avisa al
+dispositivo con un texto **genérico** ("Tenés un mensaje nuevo") — nunca el
+contenido ni el remitente — y el sistema lo muestra en el canal *Mensajes (en
+segundo plano)*, que sí suena. Para eso el dispositivo registra su token en el
+relay al arrancar (`relay_register_push_token`, migración 0025) y una Edge
+Function (`relay-push`) lo envía cuando entra un sobre. Sin
+`google-services.json` el push queda inactivo y todo lo demás sigue igual.
 
 ---
 
@@ -565,7 +584,10 @@ sin rehacer la base.
 | `lib/app/network_monitor.dart` | Monitor de red: latencia al relay + tráfico (bytes) |
 | `lib/app/notifications.dart` | Avisos del sistema (canal + permiso) vía `flutter_local_notifications` |
 | `lib/app/notification_sound.dart` | Sonido de mensaje nuevo (`assets/sounds/notificacion.mp3`) |
-| `lib/ui/components/network_indicator.dart` | Indicador de red flotante y arrastrable (global y por conversación) |
+| `lib/app/push_notifications.dart` | Avisos push (FCM) para la app cerrada |
+| `supabase/migrations/0025_relay_push_tokens.sql` | Token de aviso por dispositivo + RPC de registro |
+| `supabase/functions/relay-push/index.ts` | Envía el push ciego cuando entra un sobre |
+| `lib/ui/components/network_indicator.dart` | HUD de red sin fondo: velocidad + MB, veredicto por medio (verde/naranja/rojo) y detalle al tocar |
 | `lib/ui/components/qr_export.dart` | Exportar QR (compartir/guardar/copiar) reutilizable |
 | `lib/ui/settings/personalize_screen.dart` | Fondo de chat (Estilos del chat) |
 
@@ -612,15 +634,75 @@ Padding(padding: EdgeInsets.all(QbolaSpacing.lg), child: ...)
    *Silenciar notificaciones* (por contacto, persistido), *Ver contacto*,
    *Bloquear*, *Vaciar chat* y *Eliminar chat* (borran mensajes y blobs de
    forma persistente) y *Buscar* (filtra la conversación). *Reportar* y *Crear
-   acceso directo* quedan como avisos honestos, y la **pantalla de llamada**
-   existe con sus controles (altavoz · vídeo · silencio · finalizar) a falta del
-   transporte. El **control de red** ya es real: latencia medida contra el relay
-   y bytes de los sobres cifrados, en un indicador **flotante y arrastrable**
+   acceso directo* quedan como avisos honestos. La **llamada de voz 1:1 ya
+   funciona** desde la cabecera del chat (altavoz · silencio · colgar, con
+   aceptar/rechazar en la entrante); el **vídeo** y el **historial de llamadas**
+   son posteriores (ver [p2-6-llamadas-voz.md](p2-6-llamadas-voz.md)). El
+   **control de red** ya es real: latencia medida contra el relay
+   y bytes de los sobres cifrados, en un HUD **flotante, arrastrable y sin fondo**
    sobre toda la app que pasa del total de los chats a la conversación abierta
-   sin intervención. Las **notificaciones** también son reales: contador de no
-   leídos por conversación, sonido de aviso propio y aviso del sistema
-   (*heads-up*), con interruptores en Ajustes → Notificaciones y respeto del
-   silencio por contacto. Queda **pendiente de la mensajería** la **vinculación
-   multi-dispositivo** y las propias llamadas.
+   sin intervención, con el veredicto por medio (Vídeo · Llamada · Audio · Texto)
+   en verde/naranja/rojo y detalle al tocar. Las **notificaciones** también son
+   reales: contador de no leídos por conversación, sonido de aviso propio y aviso
+   del sistema (*heads-up*), con interruptores en Ajustes → Notificaciones y
+   respeto del silencio por contacto. Para la **app cerrada** se añadió el **push
+   ciego** (FCM): el código (migración 0025, Edge Function `relay-push`, cliente)
+   ya está hecho; **queda pendiente la parte de Firebase** —crear el proyecto,
+   poner `google-services.json`, desplegar la función con su secreto y crear el
+   Database Webhook—, detallada en
+   [p2-2-paso3-supabase.md](p2-2-paso3-supabase.md) §16. Queda **pendiente de la
+   mensajería** la **vinculación multi-dispositivo**. Las **llamadas de voz 1:1**
+   en primer plano ya están implementadas; quedan pendientes el **vídeo**, la
+   llamada en **segundo plano** y el **historial de llamadas**.
 6. Fuente de marca propia, hoy pospuesta a favor de la tipografía del sistema
    (§5.2).
+
+---
+
+## 15. Ideas para versiones futuras
+
+> **Nada de esta sección está implementado.** Es material de roadmap: se anota
+> para no perder el diseño acordado, no es compromiso de 1.0.
+
+### 15.1 Conectividad de terceros (salir por la conexión de otro)
+
+**Idea.** Que un dispositivo **sin internet** pueda usar la conexión de un
+**tercero** (otro dispositivo Qbolá cercano que sí la tenga) para que sus
+mensajes hacia destinatarios lejanos igual lleguen al relay.
+
+**Consentimiento explícito, siempre.** No se activa en silencio: al detectar que
+no hay conexión, se muestra un **mini modal**:
+
+> **Sin conexión a internet**
+> ¿Querés activar la conexión de medios de terceros? Tus mensajes podrán salir
+> por la conexión de alguien de confianza mientras no tengas internet.
+> `Activar` · `Ahora no`
+
+Del otro lado, el tercero también tiene que **autorizar**: él decide si presta su
+conexión y puede revocarlo cuando quiera.
+
+**Cuándo salen los mensajes.** Cuando el tercero tenga internet, haya autorizado
+y el destinatario esté entre sus contactos de confianza, el mensaje se deposita
+en el relay y sigue su curso normal.
+
+**Qué habilitaría** (solo lo que aguanta la demora y el tamaño):
+
+- mensajes de **texto**
+- **audio de voz** (notas de voz)
+- **imágenes**
+
+**Qué queda fuera, explícitamente:**
+
+- **videollamadas** (necesitan tiempo real, no store-and-forward)
+- **envío de vídeos** (tamaño y ancho de banda)
+
+**Por qué es viable en principio.** El sobre viaja **cifrado de extremo a
+extremo** y el relay es **ciego**: el tercero transporta bytes opacos, no lee ni
+puede leer el contenido. Salir por un tercero no cambia *qué* viaja, solo *por
+dónde*. Detalle técnico en
+[p2-2-transporte-relay.md](p2-2-transporte-relay.md) §14.
+
+**Preguntas abiertas antes de implementar:** qué significa exactamente
+"contactos de confianza" del tercero; cómo se descubre y elige al tercero; cómo
+se le avisa y controla el consumo de datos del que presta la conexión; y qué
+metadata nueva se expone (el tercero ve *cuándo* y *cuánto*, nunca *qué*).

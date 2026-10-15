@@ -371,4 +371,213 @@ void main() {
     await nodes.a.dispose();
     await nodes.b.dispose();
   });
+
+  group('P0 · seq por emisor (arreglo)', () {
+    test(
+      'dos emisores con seq=1: ambos persisten y se acusan (sin reentrega)',
+      () async {
+        final nodes = await pair();
+        await nodes.a.relay.start();
+        await nodes.b.relay.start();
+
+        // Ninguno ha recibido nada del otro: cada contador arranca en 1.
+        final Message fromA = await nodes.a.compose(
+          'hola de A',
+          to: nodes.a.contacts.single,
+        );
+        final Message fromB = await nodes.b.compose(
+          'hola de B',
+          to: nodes.b.contacts.single,
+        );
+        expect(fromA.seq, 1);
+        expect(fromB.seq, 1);
+        expect(fromA.id, isNot(equals(fromB.id)));
+
+        // A → B: B ya tiene su propio seq=1. Debe persistir igualmente.
+        final Future<Object?> atB = nodes.b.relay.received.first;
+        expect(await nodes.a.relay.send(fromA), equals(const SendAccepted()));
+        await atB.timeout(const Duration(seconds: 5));
+        final Message? storedInB = await nodes.b.messages.findById(fromA.id);
+        expect(storedInB, isNotNull);
+        expect(storedInB!.seq, 1);
+        expect(relay.stored, isEmpty); // acusado: no hay reentrega
+
+        // B → A: mismo caso en el sentido inverso.
+        final Future<Object?> atA = nodes.a.relay.received.first;
+        expect(await nodes.b.relay.send(fromB), equals(const SendAccepted()));
+        await atA.timeout(const Duration(seconds: 5));
+        expect(await nodes.a.messages.findById(fromB.id), isNotNull);
+        expect(relay.stored, isEmpty);
+
+        // Dos mensajes distintos, mismo (conversation_id, seq), distinto emisor.
+        final ConversationId conversationId = envelopes.deriveConversationId(
+          nodes.a.material.identity.signingKey,
+          nodes.b.material.identity.signingKey,
+        );
+        final List<Message> rows = await nodes.b.messages.byConversation(
+          conversationId,
+          limit: 100,
+        );
+        expect(rows, hasLength(2));
+        expect(rows.map((Message m) => m.seq), everyElement(1));
+        expect(
+          rows.map((Message m) => m.senderId).toSet(),
+          hasLength(2),
+        );
+
+        await nodes.a.dispose();
+        await nodes.b.dispose();
+      },
+    );
+
+    test('mismo emisor con seq repetido (contador reiniciado): ambos persisten', () async {
+      final nodes = await pair();
+      await nodes.a.relay.start();
+      await nodes.b.relay.start();
+
+      final Message first = await nodes.a.compose(
+        'primera',
+        to: nodes.a.contacts.single,
+      );
+      final Message second = await nodes.a.compose(
+        'segunda',
+        to: nodes.a.contacts.single,
+      );
+      expect(first.seq, 1);
+      expect(second.seq, 2);
+
+      // Simula un emisor que reinició su contador (reinstalación/restauración):
+      // la segunda viaja con el mismo `seq` que la primera.
+      final Message restarted = Message(
+        id: second.id,
+        conversationId: second.conversationId,
+        senderId: second.senderId,
+        recipientId: second.recipientId,
+        seq: 1,
+        createdAt: second.createdAt,
+        contentType: second.contentType,
+        payloadRef: second.payloadRef,
+      );
+
+      await nodes.b.messaging.handleIncoming(
+        await nodes.a.messaging.sealOutgoing(first),
+      );
+      await nodes.b.messaging.handleIncoming(
+        await nodes.a.messaging.sealOutgoing(restarted),
+      );
+
+      final ConversationId conversationId = envelopes.deriveConversationId(
+        nodes.a.material.identity.signingKey,
+        nodes.b.material.identity.signingKey,
+      );
+      final List<Message> rows = await nodes.b.messages.byConversation(
+        conversationId,
+        limit: 100,
+      );
+      // Dos mensajes distintos del mismo emisor: ninguno se pierde ni se
+      // confunde con el otro (el dedup es por `messageId`, no por `seq`).
+      expect(rows, hasLength(2));
+      expect(rows.map((Message m) => m.seq), everyElement(1));
+      expect(
+        rows.map((Message m) => m.id).toSet(),
+        hasLength(2),
+      );
+
+      await nodes.a.dispose();
+      await nodes.b.dispose();
+    });
+
+    test('reentrega del mismo sobre (ACK perdido): no duplica y se acusa', () async {
+      final nodes = await pair();
+      await nodes.a.relay.start();
+      await nodes.b.relay.start();
+
+      final Message message = await nodes.a.compose(
+        'solo una vez',
+        to: nodes.a.contacts.single,
+      );
+      final Envelope envelope = await nodes.a.messaging.sealOutgoing(message);
+      final PeerRef to = PeerRef(
+        transportAddress: envelope.recipientHint.value,
+        kind: TransportKind.relay,
+      );
+
+      // Se deposita dos veces el MISMO sobre (como si el ack se hubiera perdido).
+      expect(
+        await nodes.a.relay.transport.send(envelope, to),
+        equals(const SendAccepted()),
+      );
+      await _waitUntil(
+        () async => (await nodes.b.messages.findById(message.id)) != null,
+      );
+      expect(await nodes.b.messages.findById(message.id), isNotNull);
+
+      expect(
+        await nodes.a.relay.transport.send(envelope, to),
+        equals(const SendAccepted()),
+      );
+      // El ack del reenvío es asíncrono: esperar a que el relay quede vacío en
+      // vez de depender de un retardo fijo (evita flakiness bajo carga).
+      await _waitUntil(() async => relay.stored.isEmpty);
+
+      final ConversationId conversationId = envelopes.deriveConversationId(
+        nodes.a.material.identity.signingKey,
+        nodes.b.material.identity.signingKey,
+      );
+      final List<Message> rows = await nodes.b.messages.byConversation(
+        conversationId,
+        limit: 100,
+      );
+      expect(rows, hasLength(1)); // ni duplicado ni colgado
+      expect(relay.stored, isEmpty); // acusado en ambas entregas
+
+      await nodes.a.dispose();
+      await nodes.b.dispose();
+    });
+
+    test('dos caminos a la vez (realtime + pull): no duplica ni falla', () async {
+      final nodes = await pair();
+      await nodes.a.relay.start();
+
+      final Message message = await nodes.a.compose(
+        'por los dos caminos',
+        to: nodes.a.contacts.single,
+      );
+      final Envelope envelope = await nodes.a.messaging.sealOutgoing(message);
+
+      // El mismo sobre procesado en paralelo (p. ej. realtime y backfill).
+      await Future.wait<void>(<Future<void>>[
+        nodes.b.messaging.handleIncoming(envelope),
+        nodes.b.messaging.handleIncoming(envelope),
+      ]);
+
+      final ConversationId conversationId = envelopes.deriveConversationId(
+        nodes.a.material.identity.signingKey,
+        nodes.b.material.identity.signingKey,
+      );
+      final List<Message> rows = await nodes.b.messages.byConversation(
+        conversationId,
+        limit: 100,
+      );
+      expect(rows, hasLength(1));
+
+      await nodes.a.dispose();
+      await nodes.b.dispose();
+    });
+  });
+}
+
+/// Espera acotada a que [condition] sea verdadera (evita retardos fijos
+/// frágiles bajo carga). Si expira, sigue: el `expect` posterior decide.
+Future<void> _waitUntil(
+  Future<bool> Function() condition, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  final DateTime deadline = DateTime.now().add(timeout);
+  while (!await condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
 }

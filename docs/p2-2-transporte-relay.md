@@ -237,4 +237,36 @@ mailbox_envelopes(
 
 Grupos · adjuntos/audio (P2.4) · notificaciones (P2.5) · recibos E2E (T8) ·
 multi-relay · P2P directo · descubrimiento · ratchet v2 · *sealed sender*
-definitivo.
+definitivo · relay a través de terceros (§14).
+
+## 14. Futuro (fuera de 1.0): relay a través de terceros
+
+> **No implementado.** Anotado como roadmap; el encuadre de producto está en
+> `qbola-1-0-ui-ux.md` §15.1.
+
+**Qué es.** Cuando un dispositivo **no tiene internet**, un **tercero** (otro
+dispositivo Qbolá cercano con conexión) hace de puente hacia el relay para que
+los mensajes dirigidos a destinatarios lejanos igual lleguen.
+
+**Por qué encaja con esta arquitectura.** La frontera de confianza (§2) **no
+cambia**: el sobre ya viaja cifrado de extremo a extremo y el relay es ciego. El
+tercero transporta **bytes opacos**: no descifra, no firma y no conoce el
+contenido. Es **un transportista más**, equivalente a un relay intermedio.
+
+**Forma técnica tentativa.** El tercero implementa el mismo puerto
+`RelayClient` (`deposit`) contra el relay real; el emisor le entrega el sobre ya
+sellado (`Envelope v1`) por un canal local (BLE / Wi-Fi Direct / hotspot). El
+dedup por `envelopeId` (T9) hace que un reenvío de más sea inocuo, y el `ack`
+(T7) sigue siendo del buzón del destinatario, no del tercero.
+
+**Requisitos de producto (confirmados con el operador).**
+- **Consentimiento en los dos lados**: el emisor acepta salir por la conexión de
+  un tercero (mini modal); el tercero autoriza prestarla (ajuste revocable).
+- **Alcance limitado** a **texto, audio de voz e imágenes**. Quedan fuera las
+  **videollamadas** (tiempo real) y el **envío de vídeos** (tamaño y ancho de
+  banda).
+
+**Puntos abiertos.** Descubrimiento y elección del tercero · definición exacta de
+sus "contactos de confianza" · control y aviso del consumo de datos del que
+presta la conexión · metadata nueva que se expone (el tercero ve *cuándo* y
+*cuánto*, nunca *qué*).

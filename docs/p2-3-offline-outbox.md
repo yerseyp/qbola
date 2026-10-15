@@ -35,6 +35,10 @@ Implementa el contrato [`OutboxScheduler`](../lib/domain/services/outbox_schedul
   - caducada → **`expired`**.
 - **Offline:** si `isOnline()` es `false`, el tick **no toca** la cola (no quema
   intentos). Al volver la conexión, el siguiente tick (o un `kick`) reanuda.
+- **Reconexión:** cuando el monitor de red pasa de *offline* a *online*, el
+  drainer limpia el `nextAttemptAt` pendiente de las entradas en `retryWait`
+  ([`resumeNow`](../lib/infra/messaging/outbox_drainer.dart)) y drena de
+  inmediato, sin esperar a que venza el backoff.
 - **Idempotencia:** el `envelopeId` es determinista
   (`BLAKE2b("qbl1-envid"‖recipientHint‖messageId)`), así que re-sellar y
   re-depositar el mismo mensaje choca con la clave del relay (T9, se trata como
@@ -47,6 +51,10 @@ Implementa el contrato [`OutboxScheduler`](../lib/domain/services/outbox_schedul
   **terminal** se **conservan** en la tabla y hacen de estado del mensaje.
 - `expired(now)`: caducadas aún accionables (para marcarlas y depurarlas).
 - `findByMessageId`: estado de un mensaje concreto (la UI lo consulta al cargar).
+- `retries()`: entradas en espera de reintento (para reanudarlas al reconectar).
+- `update()` escribe con un companion **explícito** (`Value(null)`): con
+  `insertOnConflictUpdate` de una data class, un `null` sería "absent" y no
+  limpiaría columnas nulables (`nextAttemptAt`).
 
 ### Estados en la UI
 
@@ -65,9 +73,15 @@ de la outbox, así **sobrevive al reinicio**.
 
 ## 5. Verificación
 
-- `flutter analyze` 🟢 · `flutter test` 🟢 **282** (5 tests nuevos del drainer +
-  2 del repositorio).
+- `flutter analyze` 🟢 · `flutter test` 🟢 en los archivos de P2.3: **24 tests**
+  (7 del drainer + repositorio).
 - Cubierto por tests: éxito → `waitingAck`; error → `retryWait` con backoff;
-  rechazo → `failed`; offline → no toca la cola; TTL → `expired`.
-- **Pendiente:** prueba en dispositivo (enviar sin conexión y ver el reenvío al
-  recuperarla).
+  rechazo → `failed`; offline → no toca la cola; TTL → `expired`; `resumeNow`
+  reanuda los reintentos en espera al volver la red.
+- **Verificado en dispositivo (teléfono ↔ emulador):** sin conexión el mensaje
+  **no se pierde** y queda en cola; al recuperar la red se **reenvía solo** y
+  llegan todos (sin duplicados).
+- **Nota:** la suite completa y el build quedaron bloqueados temporalmente por
+  una refactorización **externa** del sistema de notificaciones
+  (`qbola_shell.dart` / `notifications.dart`) que hoy no compila; se
+  reverificará cuando termine.

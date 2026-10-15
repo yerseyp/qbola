@@ -1,0 +1,588 @@
+Matriz de viabilidad técnica
+Leyenda
+- 🟢 Viable — podemos diseñarlo como parte normal del producto.
+- 🟡 Viable con restricciones — funciona, pero hay condiciones importantes.
+- 🟠 Experimental / requiere PoC — técnicamente posible, pero no debemos comprometer la arquitectura hasta probarlo.
+- 🔴 No viable tal como está planteado — hay que cambiar el requisito.
+1. Identidad y privacidad
+Requisito	Estado	Decisión
+Sin número de teléfono	🟢	Mantener
+Sin cuenta central	🟢	Mantener
+Identidad criptográfica permanente	🟢	Mantener
+Alias	🟢	Mantener
+QR de identidad	🟢	Mantener
+Código temporal	🟢	Mantener
+Verificación de contacto	🟢	Mantener
+Identidad almacenada localmente	🟢	Mantener
+Backup cifrado en Drive	🟢	Mantener
+PIN local	🟢	Mantener
+Detección de cambio de identidad	🟢	Mantener
+Cifrado de todo el contenido	🟢	Mantener
+Relays incapaces de leer mensajes	🟢	Mantener
+Sin servidor propio de mensajes	🟢	Mantener
+Sin analytics invasivos	🟢	Mantener
+
+
+Conclusión: la filosofía de privacidad es perfectamente realizable.
+2. Mensajería offline
+Requisito	Estado
+Texto offline	🟢
+Audio offline	🟢
+Imágenes offline	🟢
+Vídeo offline	🟢
+Archivos offline	🟢
+Cola de mensajes	🟢
+Store-and-forward	🟢
+TTL	🟢
+Mensajes temporales	🟢
+Eliminación local	🟢
+Almacenamiento cifrado	🟢
+
+
+Aquí no veo ningún obstáculo arquitectónico serio.
+Esto debe ser nuestro núcleo inicial.
+3. Bluetooth
+Aquí empieza la parte interesante.
+Requisito	Estado
+BLE	🟢
+Bluetooth clásico	🟡
+Descubrimiento cercano	🟢
+Transferencia de mensajes	🟢
+Relay mediante Bluetooth	🟡
+Relay permanente en background	🟠
+Mesh Bluetooth ilimitada	🔴
+
+
+Android permite comprobar en tiempo de ejecución si un dispositivo dispone de Bluetooth clásico o BLE y recomienda tratar esas capacidades como opcionales cuando la aplicación puede funcionar sin ellas. Android Developers
+El problema real no es "¿puedo usar Bluetooth?".
+Sí.
+El problema es:
+"¿puedo mantener una red mesh Bluetooth funcionando continuamente mientras la aplicación está cerrada?"
+
+Ahí la respuesta es mucho más complicada.
+En iOS existen modos específicos de background para Core Bluetooth, pero el sistema controla cuándo y cómo la aplicación puede ejecutarse en segundo plano. Apple Developer
+Decisión
+No diseñaremos:
+"Todos los teléfonos son relays Bluetooth permanentes."
+
+Diseñaremos:
+"Los teléfonos pueden actuar como relays oportunistas cuando el sistema operativo les permita hacerlo."
+
+Esto es mucho más realista.
+4. Wi-Fi Direct
+Requisito	Estado
+Descubrimiento Wi-Fi local	🟢
+Comunicación P2P Android	🟢
+Transferencia de archivos	🟢
+Relay local	🟡
+Android ↔ Android	🟢
+Android ↔ iPhone	🟠
+Mesh Wi-Fi Direct permanente	🟠
+
+
+Aquí tenemos una diferencia importante.
+Android ↔ Android será nuestro primer objetivo.
+Android tiene APIs específicas para Wi-Fi Direct.
+Pero no asumiría que:
+Android ↔ iPhone mediante Wi-Fi Direct
+va a funcionar de la misma manera.
+Por eso no debemos construir el protocolo alrededor de Wi-Fi Direct.
+Será simplemente uno de los transports.
+5. Hotspot / LAN
+Requisito	Estado
+Detectar LAN	🟢
+Comunicación entre teléfonos en misma red	🟢
+Wi-Fi sin Internet	🟢
+Relay LAN	🟢
+Descubrimiento LAN	🟢
+Mesh LAN	🟡
+
+
+Esto es bastante interesante para Cuba.
+Imaginemos:
+Teléfono A
+    │
+    │ Wi-Fi
+    ▼
+Router
+    │
+    ├── Teléfono B
+    ├── Teléfono C
+    └── Teléfono D
+
+Aunque el router no tenga Internet, la red local puede seguir funcionando.
+Esto encaja perfectamente con nuestra filosofía.
+6. Internet P2P
+Aquí tenemos el primer gran 🟠.
+Requisito	Estado
+Conexión directa entre peers	🟢
+Peer discovery mediante contactos	🟢
+NAT traversal	🟠
+Hole punching	🟠
+Conexión directa siempre	🔴
+Relay si falla directa	🟢
+Relay mediante otros teléfonos	🟠
+Multi-hop Internet	🟠
+
+
+La regla será:
+DIRECTO
+   ↓
+si falla
+   ↓
+RELAY
+   ↓
+si hace falta
+   ↓
+MULTI-HOP
+
+Pero no podemos garantizar conexión directa.
+Ese requisito queda oficialmente modificado.
+7. El problema más importante: Internet sin servidor
+Aquí hay que ser muy claros.
+Tú dijiste:
+"No quiero servidor externo."
+
+Perfecto.
+Pero entonces no podemos tener simultáneamente:
+"Quiero encontrar automáticamente a cualquier persona del mundo."
+
+Eso es imposible sin algún mecanismo de rendezvous.
+Tenemos que separar:
+Identidad
+Sí, completamente descentralizada.
+Mensajería
+Sí, completamente P2P.
+Descubrimiento inicial
+Debe producirse mediante:
+- QR;
+- código;
+- enlace;
+- contacto existente;
+- intercambio de peers.
+Después de conocerse, los dispositivos pueden compartir información de routing.
+Decisión
+🟢 Sin servidor central obligatorio.
+Pero:
+🔴 No prometer descubrimiento global mágico de personas desconocidas.
+8. DHT
+La idea original de utilizar Kademlia/DHT merece una corrección.
+Concepto	Estado
+DHT entre peers	🟠
+Kademlia móvil	🟠
+DHT como almacenamiento de mensajes	🔴
+DHT como mecanismo obligatorio	🔴
+DHT experimental de routing	🟠
+
+
+No quiero que DeepSeek empiece construyendo una Kademlia completa.
+Primero necesitamos una red funcional.
+Después podemos experimentar con:
+distributed peer routing table.
+9. Multi-hop
+Requisito	Estado
+A → B	🟢
+A → Relay → B	🟢
+A → R1 → R2 → B	🟠
+Routing dinámico	🟠
+Rutas persistentes	🟡
+TTL	🟢
+Protección contra loops	🟢
+Saltos infinitos	🔴
+
+
+La palabra correcta será:
+multi-hop limitado dinámicamente.
+No:
+multi-hop infinito.
+10. Relay
+Este es uno de los puntos más delicados.
+Requisito	Estado
+Relay cifrado	🟢
+Relay de texto	🟢
+Relay de archivos	🟡
+Relay móvil	🟡
+Relay permanente	🟠
+Relay usando datos móviles	🟡
+Relay sin límites	🔴
+
+
+Y aquí voy a corregir una decisión de las 100 respuestas.
+Tú elegiste:
+Relay siempre que tenga conexión.
+
+No lo implementaría literalmente.
+Porque podríamos crear:
+Usuario A
+ ↓
+Relay B
+ ↓
+Relay C
+ ↓
+Relay D
+
+y B/C/D podrían estar consumiendo sus datos móviles para otras personas.
+Eso destruiría el objetivo de bajo consumo.
+Mejor:
+Relay habilitado
+pero sujeto a:
+- cuota;
+- datos;
+- batería;
+- almacenamiento;
+- tamaño;
+- horario;
+- confianza.
+El usuario podrá elegir:
+Relay siempre
+
+pero incluso ese modo tendrá límites técnicos de seguridad.
+11. Store-and-forward
+🟢 Muy viable.
+De hecho, creo que debe ser una de las primeras funciones P2P.
+Ejemplo:
+A
+│
+│ mensaje cifrado
+▼
+B
+│
+│ guarda
+▼
+B vuelve a encontrar C
+│
+▼
+C
+│
+▼
+Destinatario
+
+Esto puede ser extremadamente útil en una red comunitaria.
+12. DataPolicyEngine
+🟢 Totalmente viable.
+Y considero que es una de las mejores decisiones del proyecto.
+El sistema tendrá:
+ConnectionType
++
+DataBudget
++
+BatteryState
++
+ContentType
++
+UserPolicy
+=
+TransmissionDecision
+
+Por ejemplo:
+Mobile
++
+5 MB remaining
++
+Video
+=
+WAIT
+
+Mientras:
+WiFi local
++
+No Internet
++
+Text
+=
+SEND
+
+13. Objetivo de <5 MB/día
+🔴 Como garantía absoluta, no viable.
+🟢 Como política de consumo, totalmente viable.
+Esto queda definitivamente cambiado a:
+El usuario establece un presupuesto y el sistema intenta mantenerse dentro de él.
+
+14. Audio
+Función	Estado
+Voice notes	🟢
+Opus	🟢
+Bitrate adaptativo	🟢
+Audio en mala conexión	🟢
+Llamada 1:1	🟡
+Llamada sin infraestructura	🟠
+
+
+Los mensajes de voz son muchísimo más sencillos que las llamadas.
+Por eso:
+Voice notes antes que Voice Calls.
+15. Video
+Función	Estado
+Vídeo comprimido	🟢
+Vídeo adaptativo	🟢
+Vídeo 144p	🟢
+FPS adaptativo	🟢
+Videollamada 1:1	🟠
+Videollamada multi-hop	🔴/🟠
+Videollamada sin relay	🟠
+
+
+Aquí debemos ser prudentes.
+La videollamada será una fase avanzada.
+16. WebRTC
+No lo descartaría.
+Pero tampoco lo convertiría en el fundamento de toda la aplicación.
+La arquitectura será:
+Messaging
+   │
+   ├── P2P transport
+   │
+   └── Calls
+          │
+          └── WebRTC candidate
+
+Primero validamos:
+¿Podemos establecer la señalización y conectividad necesaria sin servidor central?
+Si sí → WebRTC.
+Si no → tendremos que diseñar otra estrategia.
+
+Nota (actualización posterior): la validación se resolvió. Decisión congelada:
+WebRTC ES la tecnología de media para llamadas 1:1 (audio y, después, vídeo),
+separada de la mensajería; la señalización usa Supabase Realtime (canal dedicado
+cifrado y firmado E2EE); STUN es el camino principal y TURN queda como fallback
+OPCIONAL (no requisito, sin VPS obligatorio). Detalle: docs/p2-6-llamadas-voz.md.
+17. Android + iOS
+🟢 Viable.
+Flutter soporta ambas plataformas oficialmente. Documentación de Flutter
+Pero:
+UI
+🟢 Compartida.
+Dominio
+🟢 Compartido.
+Criptografía
+🟢 Compartida si usamos librerías apropiadas.
+Transporte
+🟡/🟠 Parte específica por plataforma.
+Background
+🟠 Muy dependiente del sistema.
+18. Teléfonos antiguos
+Aquí tu decisión:
+A + D
+
+es buena.
+La aplicación tendrá:
+Core
+Funciona en muchos dispositivos.
+Enhanced capabilities
+Se activan si el dispositivo soporta:
+- BLE;
+- Wi-Fi Direct;
+- vídeo;
+- background;
+- etc.
+Ejemplo:
+PHONE A
+Text ✓
+Audio ✓
+BLE ✓
+WiFi Direct ✓
+Video ✓
+
+PHONE B
+Text ✓
+Audio ✓
+BLE ✓
+WiFi Direct ✗
+Video ✗
+
+Ambos siguen siendo usuarios válidos de la red.
+19. Flutter
+🟢 Excelente elección.
+Pero no será:
+"Flutter para absolutamente todo."
+
+Será:
+Flutter
+   ↓
+Domain / UI
+
+Native Android
+   ↓
+Connectivity / Background
+
+Native iOS
+   ↓
+Connectivity / Background
+
+Flutter contempla precisamente integración con código específico de cada plataforma cuando un plugin existente no cubre una capacidad necesaria. Documentación de Flutter
+20. Background
+Este es probablemente el mayor riesgo del proyecto.
+Android
+🟡
+Android impone restricciones sobre trabajo en segundo plano y los fabricantes pueden añadir restricciones adicionales. Android Developers
+iOS
+🟠
+iOS suspende normalmente las aplicaciones en background y solo permite determinados modos de ejecución. Apple Developer
+Core Bluetooth sí permite determinados escenarios de comunicación en background, pero están sujetos a las capacidades y reglas de iOS. Apple Developer
+Consecuencia
+No podemos garantizar:
+"Todos los teléfonos forman una mesh 24/7 aunque la aplicación esté cerrada."
+
+Eso queda oficialmente descartado.
+21. Capturas de pantalla
+| Android | 🟢/🟡 |
+| iOS | 🟡 |
+Se podrá aplicar protección donde la plataforma lo permita.
+No prometemos comportamiento idéntico.
+22. Almacenamiento local
+🟢 Viable.
+Mi recomendación sigue siendo:
+base de datos local cifrada + almacenamiento de blobs cifrado.
+No voy a imponer "no SQLite" solamente porque la aplicación sea P2P.
+La seguridad depende de:
+- cifrado;
+- gestión de claves;
+- aislamiento;
+- integridad;
+no del hecho de que el archivo se llame SQLite.
+23. Backup Google Drive
+🟢 Viable.
+Pero:
+Drive = almacenamiento de backup
+no:
+backend de la aplicación.
+24. APK por Bluetooth/Zapya/USB
+🟢 Viable.
+El punto crítico será la verificación criptográfica.
+Un APK recibido de otra persona debe pasar:
+APK
+ ↓
+firma
+ ↓
+clave esperada
+ ↓
+versión
+ ↓
+integridad
+ ↓
+instalar
+
+No:
+APK
+ ↓
+"parece legítimo"
+ ↓
+instalar
+
+25. Play Store
+🟢 Viable.
+La aplicación podrá tener:
+Canal Cuba
+APK.
+Canal internacional
+Google Play.
+La arquitectura de actualización debe ser compatible con ambos modelos.
+26. Antiabuso
+🟢 Viable, pero complejo.
+La clave será aceptar una realidad:
+En una red descentralizada no tenemos un servidor que pueda decir "este usuario queda bloqueado para todos".
+
+Por tanto, el antiabuso será local/distribuido.
+Necesitaremos:
+Rate limiting
++
+Identity reputation
++
+Contact trust
++
+Storage quota
++
+Relay quota
++
+TTL
++
+Spam scoring
+
+27. Resumen ejecutivo
+Aquí está la matriz que realmente importa:
+Subsistema	Viabilidad
+Flutter Android/iOS	🟢
+Identidad P2P	🟢
+E2EE	🟢
+Mensajería offline	🟢
+Almacenamiento cifrado	🟢
+QR/códigos	🟢
+Wi-Fi local	🟢
+Wi-Fi sin Internet	🟢
+BLE	🟢
+Bluetooth mesh permanente	🟠
+Wi-Fi Direct	🟢/🟡
+Internet P2P	🟡
+NAT traversal	🟠
+Relay	🟡
+Multi-hop	🟠
+DHT móvil	🟠
+Descubrimiento global sin infraestructura	🔴
+Store-and-forward	🟢
+DataPolicyEngine	🟢
+Audio	🟢
+Voice calls	🟡/🟠
+Video messages	🟢
+Video calls	🟠
+Video multi-hop	🔴/🟠
+Background mesh	🟠
+APK offline	🟢
+Play Store	🟢
+Antiabuso P2P	🟡
+<5 MB como garantía	🔴
+<5 MB como presupuesto configurable	🟢
+
+
+Las 5 cosas que debemos validar antes de construir
+Y aquí está la parte que considero más importante de toda la matriz.
+No necesitamos hacer 50 pruebas.
+Necesitamos hacer 5 PoC críticos:
+PoC 1 — P2P directo
+Android A
+     ↕
+Android B
+
+por Internet.
+Objetivo: comprobar descubrimiento + establecimiento + cifrado + transporte.
+PoC 2 — Relay
+A
+↓
+B
+↓
+C
+
+B no puede leer el mensaje.
+Objetivo: comprobar store-and-forward y relay ciego.
+PoC 3 — Multi-hop
+A
+↓
+B
+↓
+C
+↓
+D
+
+Objetivo: routing, TTL, ACK, pérdida de conexión y recuperación.
+PoC 4 — Local offline
+A ←→ B
+
+sin Internet:
+- Wi-Fi local;
+- BLE;
+- Wi-Fi Direct donde sea viable.
+Objetivo: comprobar que el núcleo realmente funciona sin Internet.
+PoC 5 — Background
+La prueba más importante:
+A ─────── B
+    ↓
+pantalla apagada
+    ↓
+app en background
+    ↓
+mensaje
+
+y repetirlo en:
+- Android moderno;
+- Android antiguo;
+- iPhone.
+Si esta prueba falla, no significa que el proyecto falle. Significa que debemos diseñar el relay como oportunista en lugar de permanente.

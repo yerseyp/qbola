@@ -1,19 +1,57 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- P1.5c: lectura de QR de identidad con la cámara (mobile_scanner). -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Panel de adjuntos (Fase 4): miniaturas reales de la galería
+         (photo_manager). Android 13+ pide el permiso por tipo; en Android 14+
+         el usuario puede conceder acceso **parcial** (solo lo que elija). En
+         Android 12 y anteriores se usa READ_EXTERNAL_STORAGE. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- Desbloqueo rápido con biometría (huella/rostro) desde Ajustes → Seguridad. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Mensajes de voz (P2.4): grabar audio con el micrófono. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Llamadas de voz (Fase 7.1): red, enrutado de audio y mantener la CPU
+         despierta durante la llamada. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- Llamada en curso (C7.3): servicio en primer plano con notificación
+         persistente (Volver / Silenciar / Colgar). Es 100 % local: no usa FCM. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Llamada entrante con la app cerrada (C8.3b): la notificación usa un
+         *full-screen intent* para traer la pantalla de llamada al frente (aunque
+         el teléfono esté bloqueado), en lugar de un aviso silencioso. En
+         Android 14+ el usuario puede tener que habilitarlo en
+         Ajustes → Acceso especial → Pantalla completa. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <!-- "Mi QR → Guardar": escribir en la galería. Solo en Android <= 29; desde
          Android 10 (API 29) el guardado usa MediaStore y no requiere permiso. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29"/>
+        android:maxSdkVersion="29"
+        tools:replace="android:maxSdkVersion"/>
+    <!-- Carpeta pública "Qbola Descargas" (raíz del almacenamiento): descargar
+         fotos/vídeos/documentos a un lugar visible. En Android 11+ requiere el
+         permiso especial "Acceso a todos los archivos"; en Android 10 se usa
+         requestLegacyExternalStorage (ver <application>). -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+    <!-- Adjuntos: abrir/instalar el archivo recibido (p. ej. una actualización
+         .apk) desde la app. El sistema pide confirmación al usuario. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:label="qbola"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:requestLegacyExternalStorage="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -36,6 +74,16 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Servicio en primer plano de la llamada (C7.3): mantiene la llamada
+             viva fuera de la app y muestra su notificación persistente. -->
+        <service
+            android:name=".call.CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"/>
+        <!-- Acciones de la notificación (Silenciar / Colgar) → canal Dart. -->
+        <receiver
+            android:name=".call.CallActionReceiver"
+            android:exported="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -125,6 +125,23 @@ class _PersonalizeScreenState extends State<PersonalizeScreen> {
             ],
           ),
           const SizedBox(height: QbolaSpacing.lg),
+          QbolaSectionCard(
+            title: 'Tono de llamada',
+            children: <Widget>[
+              // Se aplica al ringback saliente y al ringtone entrante.
+              for (final CallRingtone option in CallRingtone.values)
+                ListTile(
+                  leading: Icon(
+                    settings.callRingtone == option
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                  ),
+                  title: Text(option.label),
+                  onTap: () => settings.setCallRingtone(option),
+                ),
+            ],
+          ),
+          const SizedBox(height: QbolaSpacing.lg),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: QbolaSpacing.lg),
             child: Column(

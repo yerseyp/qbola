@@ -5,8 +5,9 @@ import 'package:qbola/app/conversations_controller.dart';
 import 'package:qbola/app/onboarding_controller.dart';
 import 'package:qbola/app/settings_controller.dart';
 import 'package:qbola/app/storage_usage.dart';
+import 'package:qbola/domain/models/nearby_authorization.dart';
 import 'package:qbola/domain/models/pin.dart';
-import 'package:qbola/domain/models/value_types.dart';
+import 'package:qbola/domain/username/username_policy.dart';
 import 'package:qbola/ui/brand/qbola_logo.dart';
 import 'package:qbola/ui/components/qbola_section.dart';
 import 'package:qbola/ui/navigation/qbola_page_transitions.dart';
@@ -14,6 +15,7 @@ import 'package:qbola/ui/onboarding/identity_screen.dart';
 import 'package:qbola/ui/onboarding/my_qr_screen.dart';
 import 'package:qbola/ui/settings/info_screen.dart';
 import 'package:qbola/ui/settings/media_screens.dart';
+import 'package:qbola/ui/settings/name_screen.dart';
 import 'package:qbola/ui/settings/personalize_screen.dart';
 import 'package:qbola/ui/settings/security_screens.dart';
 import 'package:qbola/ui/theme/qbola_tokens.dart';
@@ -475,11 +477,29 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              QbolaSettingsTile(
-                icon: Icons.alternate_email,
-                title: 'Mi alias',
-                subtitle: controller.identity?.alias.value,
-                onTap: () => _renameAlias(context, controller),
+              ListenableBuilder(
+                listenable: controller.username,
+                builder: (BuildContext context, Widget? _) {
+                  final String name = controller.name ?? '';
+                  final bool published =
+                      controller.username.hasUsername &&
+                      normalizeUsername(name) == controller.username.username;
+                  final String state = !published
+                      ? 'sin publicar'
+                      : controller.username.discoverable
+                      ? 'visible en las búsquedas'
+                      : 'oculto en las búsquedas';
+                  return QbolaSettingsTile(
+                    icon: Icons.alternate_email,
+                    title: 'Mi nombre',
+                    subtitle: name.isEmpty ? null : '@$name · $state',
+                    onTap: () => Navigator.of(context).push(
+                      QbolaPageRoute<void>(
+                        builder: (_) => NameScreen(controller: controller),
+                      ),
+                    ),
+                  );
+                },
               ),
               QbolaSettingsTile(
                 icon: Icons.people_outline,
@@ -602,6 +622,52 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: QbolaSpacing.lg),
           QbolaSectionCard(
+            title: 'Relay cercano',
+            footer:
+                'Permite transportar mensajes de otros usuarios cuando no '
+                'tengan Internet. Este dispositivo nunca puede leer el '
+                'contenido.',
+            children: <Widget>[
+              QbolaSettingsTile(
+                icon: Icons.wifi_tethering,
+                title: 'Red local (Nearby)',
+                subtitle: settings.nearbyEnabled
+                    ? 'Qbolá descubre y usa dispositivos QBola cercanos'
+                    : 'Solo se usa Internet',
+                trailing: Switch(
+                  value: settings.nearbyEnabled,
+                  onChanged: (bool value) => settings.setNearbyEnabled(value),
+                ),
+                onTap: () =>
+                    settings.setNearbyEnabled(!settings.nearbyEnabled),
+              ),
+              QbolaSettingsTile(
+                icon: Icons.wifi_tethering,
+                title: 'Permitir que otros usen mi relay',
+                subtitle: settings.nearbyRelayEnabled
+                    ? 'Activado'
+                    : 'Desactivado',
+                trailing: Switch(
+                  value: settings.nearbyRelayEnabled,
+                  onChanged: (bool value) =>
+                      settings.setNearbyRelayEnabled(value),
+                ),
+                onTap: () => settings.setNearbyRelayEnabled(
+                  !settings.nearbyRelayEnabled,
+                ),
+              ),
+              QbolaSettingsTile(
+                icon: Icons.group_outlined,
+                title: 'Quién puede usar mi relay',
+                subtitle: _relayAudienceLabel(settings.nearbyRelayAudience),
+                onTap: settings.nearbyRelayEnabled
+                    ? () => _pickRelayAudience(context, settings)
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: QbolaSpacing.lg),
+          QbolaSectionCard(
             title: 'Chat',
             children: <Widget>[
               QbolaSettingsTile(
@@ -637,6 +703,7 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
               ),
+              _AttachmentCacheTile(conversations: conversations),
             ],
           ),
           const SizedBox(height: QbolaSpacing.lg),
@@ -727,6 +794,26 @@ class SettingsScreen extends StatelessWidget {
                 title: 'Tamaño del texto',
                 subtitle: settings.textSize.label,
                 onTap: () => _pickTextSize(context, settings),
+              ),
+            ],
+          ),
+          const SizedBox(height: QbolaSpacing.lg),
+          QbolaSectionCard(
+            title: 'Avanzado',
+            footer:
+                'Opciones de diagnóstico. Normalmente no hace falta tocarlas.',
+            children: <Widget>[
+              QbolaSettingsTile(
+                icon: Icons.monitor_heart_outlined,
+                title: 'Diagnóstico',
+                subtitle: settings.networkHud
+                    ? 'Muestra latencia, tráfico y capacidades sobre la app'
+                    : 'Oculto',
+                trailing: Switch(
+                  value: settings.networkHud,
+                  onChanged: (bool value) => settings.setNetworkHud(value),
+                ),
+                onTap: () => settings.setNetworkHud(!settings.networkHud),
               ),
             ],
           ),
@@ -997,6 +1084,109 @@ class _MediaTileState extends State<_MediaTile> {
   }
 }
 
+/// Fila de la **caché de adjuntos** (ahorro de datos): cuánto ocupa y su límite.
+class _AttachmentCacheTile extends StatelessWidget {
+  const _AttachmentCacheTile({required this.conversations});
+
+  final ConversationsController conversations;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: conversations,
+      builder: (BuildContext context, Widget? _) {
+        final int bytes = conversations.attachmentCacheBytes;
+        return QbolaSettingsTile(
+          icon: Icons.inventory_2_outlined,
+          title: 'Adjuntos guardados',
+          subtitle: bytes == 0
+              ? 'Ninguno todavía: cada archivo se baja al abrirlo'
+              : '${formatByteSize(bytes)} en '
+                    '${conversations.attachmentCacheCount} archivos · no se '
+                    'vuelven a descargar',
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (BuildContext _) =>
+                _AttachmentCacheDialog(conversations: conversations),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Ajustes de la caché de adjuntos: límite de tamaño y vaciado.
+class _AttachmentCacheDialog extends StatelessWidget {
+  const _AttachmentCacheDialog({required this.conversations});
+
+  final ConversationsController conversations;
+
+  /// Límites ofrecidos, en MiB.
+  static const List<int> _limitsMb = <int>[256, 512, 1024, 2048];
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: conversations,
+      builder: (BuildContext context, Widget? _) {
+        final int currentMb =
+            conversations.attachmentCacheMaxBytes ~/ (1024 * 1024);
+        return AlertDialog(
+          title: const Text('Adjuntos guardados'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Los archivos que ya descargaste se guardan cifrados en este '
+                  'dispositivo para no volver a gastar datos. Ahora ocupan '
+                  '${formatByteSize(conversations.attachmentCacheBytes)}.',
+                ),
+                const SizedBox(height: QbolaSpacing.lg),
+                Text(
+                  'Límite de la caché',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                for (final int mb in _limitsMb)
+                  QbolaSettingsTile(
+                    title: '$mb MB',
+                    trailing: mb == currentMb
+                        ? const Icon(Icons.check_rounded)
+                        : null,
+                    onTap: () =>
+                        conversations.setAttachmentCacheMaxBytes(mb * 1024 * 1024),
+                  ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: conversations.attachmentCacheBytes == 0
+                  ? null
+                  : () {
+                      final ScaffoldMessengerState messenger =
+                          ScaffoldMessenger.of(context);
+                      conversations.clearAttachmentCache();
+                      messenger.showSnackBar(
+                        const SnackBar(
+                          content: Text('Caché de adjuntos vaciada.'),
+                        ),
+                      );
+                    },
+              child: const Text('Vaciar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Listo'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// Fila de caché: muestra lo que ocupan los temporales y permite vaciarla.
 class _CacheTile extends StatefulWidget {
   const _CacheTile();
@@ -1083,32 +1273,6 @@ class _CacheTileState extends State<_CacheTile> {
   }
 }
 
-/// Abre el diálogo para cambiar el alias de la identidad local.
-Future<void> _renameAlias(
-  BuildContext context,
-  OnboardingController controller,
-) async {
-  final String? newAlias = await showDialog<String>(
-    context: context,
-    builder: (BuildContext dialogContext) => _RenameAliasDialog(
-      initialAlias: controller.identity?.alias.value ?? '',
-    ),
-  );
-  if (newAlias == null) {
-    return;
-  }
-  final bool renamed = await controller.renameIdentity(newAlias);
-  if (!renamed && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          controller.errorMessage ?? 'No se pudo cambiar el alias.',
-        ),
-      ),
-    );
-  }
-}
-
 /// Diálogo para describir el problema antes de compartirlo.
 class _ReportProblemDialog extends StatefulWidget {
   const _ReportProblemDialog();
@@ -1160,61 +1324,6 @@ class _ReportProblemDialogState extends State<_ReportProblemDialog> {
           onPressed: valid ? _submit : null,
           child: const Text('Compartir'),
         ),
-      ],
-    );
-  }
-}
-
-/// Diálogo de edición del alias.
-class _RenameAliasDialog extends StatefulWidget {
-  const _RenameAliasDialog({required this.initialAlias});
-
-  final String initialAlias;
-
-  @override
-  State<_RenameAliasDialog> createState() => _RenameAliasDialogState();
-}
-
-class _RenameAliasDialogState extends State<_RenameAliasDialog> {
-  late final TextEditingController _field = TextEditingController(
-    text: widget.initialAlias,
-  );
-
-  @override
-  void dispose() {
-    _field.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final String value = _field.text.trim();
-    if (value.isEmpty) {
-      return;
-    }
-    Navigator.of(context).pop(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Mi alias'),
-      content: TextField(
-        controller: _field,
-        autofocus: true,
-        maxLength: Alias.maxLength,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _submit(),
-        decoration: const InputDecoration(
-          labelText: 'Alias',
-          hintText: 'Cómo te verán tus contactos',
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(onPressed: _submit, child: const Text('Guardar')),
       ],
     );
   }
@@ -1336,5 +1445,70 @@ class _SetPinDialogState extends State<_SetPinDialog> {
         ),
       ],
     );
+  }
+}
+
+/// Etiqueta de la audiencia del relay cercano (C9.7, spec §7).
+String _relayAudienceLabel(RelayAudience audience) => switch (audience) {
+  RelayAudience.nobody => 'Nadie',
+  RelayAudience.contacts => 'Solo mis contactos',
+  RelayAudience.approved => 'Solo dispositivos aprobados',
+  RelayAudience.ownDevices => 'Solo mis dispositivos',
+};
+
+/// Explicación de cada opción de audiencia del relay.
+String _relayAudienceDescription(RelayAudience audience) =>
+    switch (audience) {
+      RelayAudience.nobody => 'Nadie usará este dispositivo como relay',
+      RelayAudience.contacts => 'Solo quien ya está en tu lista de contactos',
+      RelayAudience.approved => 'Solo dispositivos que apruebes uno a uno',
+      RelayAudience.ownDevices => 'Solo tus propios dispositivos',
+    };
+
+/// Diálogo para elegir quién puede usar este dispositivo como relay.
+Future<void> _pickRelayAudience(
+  BuildContext context,
+  SettingsController settings,
+) async {
+  final RelayAudience? chosen = await showDialog<RelayAudience>(
+    context: context,
+    builder: (BuildContext dialogContext) => SimpleDialog(
+      title: const Text('Quién puede usar mi relay'),
+      children: <Widget>[
+        for (final RelayAudience option in RelayAudience.values)
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(option),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(
+                  Icons.check,
+                  size: QbolaSizes.iconMd,
+                  color: settings.nearbyRelayAudience == option
+                      ? Theme.of(dialogContext).colorScheme.primary
+                      : Colors.transparent,
+                ),
+                const SizedBox(width: QbolaSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(_relayAudienceLabel(option)),
+                      const SizedBox(height: QbolaSpacing.xs),
+                      Text(
+                        _relayAudienceDescription(option),
+                        style: Theme.of(dialogContext).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+  if (chosen != null) {
+    await settings.setNearbyRelayAudience(chosen);
   }
 }

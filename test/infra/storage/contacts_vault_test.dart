@@ -33,6 +33,7 @@ void main() {
   Contact contact(
     int seed, {
     ContactStatus status = ContactStatus.pending,
+    ContactSource source = ContactSource.qr,
     DateTime? verifiedAt,
   }) {
     final signingKey = PublicSigningKey(_seed(seed));
@@ -46,7 +47,7 @@ void main() {
         crypto: crypto,
       ),
       status: status,
-      source: ContactSource.qr,
+      source: source,
       addedAt: DateTime.utc(2026, 1, 2),
       verifiedAt: verifiedAt,
     );
@@ -105,6 +106,22 @@ void main() {
 
     expect(loaded, isNotNull);
     expect(loaded!.single.status, ContactStatus.changed);
+    expect(loaded.single.isVerified, isFalse);
+  });
+
+  test('solicitud de contacto (requested, por @usuario) hace round-trip', () async {
+    final request = contact(
+      5,
+      status: ContactStatus.requested,
+      source: ContactSource.username,
+    );
+    await vault.save(<Contact>[request], pin: pin());
+
+    final loaded = await vault.load(pin: pin());
+
+    expect(loaded, isNotNull);
+    expect(loaded!.single.status, ContactStatus.requested);
+    expect(loaded.single.source, ContactSource.username);
     expect(loaded.single.isVerified, isFalse);
   });
 

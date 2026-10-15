@@ -1,8 +1,12 @@
 package com.qbola.qbola
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
@@ -69,6 +73,12 @@ class PlatformBridgeHandler(
                             deleteKey(handle)
                             result.success(null)
                         }
+                    }
+                    // Acceso al almacenamiento público para "Qbola Descargas".
+                    "hasAllFilesAccess" -> result.success(hasAllFilesAccess())
+                    "requestAllFilesAccess" -> {
+                        requestAllFilesAccess()
+                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }
@@ -157,6 +167,51 @@ class PlatformBridgeHandler(
                 store.deleteEntry(PROBE_ALIAS)
             } catch (_: Exception) {
                 // limpieza best-effort
+            }
+        }
+    }
+
+    /**
+     * `true` si la app puede escribir en el almacenamiento público (carpeta
+     * "Qbola Descargas" en la raíz).
+     *
+     * Android 11+ (API 30): requiere "Acceso a todos los archivos"
+     * (`Environment.isExternalStorageManager`). Android 10 y anteriores: basta
+     * el permiso `WRITE_EXTERNAL_STORAGE` (declarado hasta API 29).
+     */
+    private fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            context.packageManager.checkPermission(
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                context.packageName,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    /**
+     * Abre los ajustes del sistema para conceder "Acceso a todos los archivos".
+     * Si el fabricante no expone la pantalla por app, cae a la lista general.
+     */
+    private fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return
+        }
+        val perApp = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            .setData(Uri.parse("package:${context.packageName}"))
+        val generic = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        // Desde un contexto de aplicación hace falta NEW_TASK.
+        perApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        generic.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(perApp)
+        } catch (e: Exception) {
+            Log.w(TAG, "sin pantalla por app para all-files-access: ${e.message}")
+            try {
+                context.startActivity(generic)
+            } catch (e2: Exception) {
+                Log.w(TAG, "no se pudo abrir los ajustes de almacenamiento: ${e2.message}")
             }
         }
     }

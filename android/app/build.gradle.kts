@@ -4,6 +4,13 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Firebase Cloud Messaging: solo se activa si el proyecto trae google-services.json.
+// Sin ese archivo (que genera la consola de Firebase) la app compila igual y los
+// avisos push quedan inactivos; el resto de las notificaciones sigue funcionando.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.qbola.qbola"
     compileSdk = flutter.compileSdkVersion

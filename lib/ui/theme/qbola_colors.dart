@@ -19,6 +19,17 @@ abstract final class QbolaPalette {
   static const Color indigo900 = Color(0xFF312E81);
   static const Color indigo950 = Color(0xFF1E1B4B);
 
+  // --- Violeta (acento de estado "leído": ✓✓ sobre la burbuja saliente) ---
+  // Más magenta que el índigo de marca: se distingue de la burbuja y se lee
+  // como morado en vez de azul.
+  static const Color violet500 = Color(0xFF8B5CF6);
+
+  // --- Acuses de recibo (✓✓ sobre la burbuja saliente) ---
+  // Entregado: rosado intenso. Leído: rojo intenso. Ambos saturados para
+  // destacar sobre el índigo de la burbuja; el gris queda para "enviado".
+  static const Color receiptDelivered = Color(0xFFFF4081);
+  static const Color receiptRead = Color(0xFFFF1744);
+
   // --- Neutros claros (tintados) ---
   static const Color n0 = Color(0xFFFFFFFF);
   static const Color n50 = Color(0xFFF7F7FC);

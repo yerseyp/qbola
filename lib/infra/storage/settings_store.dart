@@ -25,6 +25,12 @@ final class SettingsStore {
     return value is String ? value : null;
   }
 
+  /// Lee **todas** las claves de una sola pasada (1 lectura + 1 `jsonDecode`).
+  ///
+  /// PE2: evita N lecturas del mismo archivo al cargar preferencias (antes, el
+  /// controlador hacía una lectura completa por cada clave).
+  Future<Map<String, Object?>> readAll() => _readAll();
+
   /// Guarda [value] bajo [key], preservando el resto de claves del archivo.
   Future<void> writeValue(String key, String value) {
     _lastWrite = _lastWrite.then((_) => _write(key, value));

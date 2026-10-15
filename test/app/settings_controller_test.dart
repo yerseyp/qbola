@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:qbola/app/settings_controller.dart';
+import 'package:qbola/domain/models/nearby_authorization.dart';
 import 'package:qbola/infra/storage/settings_store.dart';
 import 'package:test/test.dart';
 
@@ -35,6 +36,41 @@ void main() {
     expect(controller.chatBackground, ChatBackground.none);
     expect(controller.chatBackgroundPath, isEmpty);
     expect(controller.isMuted('contact-1'), isFalse);
+    // Relay cercano: apagado y cerrado por defecto (spec §7).
+    expect(controller.nearbyRelayEnabled, isFalse);
+    expect(controller.nearbyRelayAudience, RelayAudience.nobody);
+    // Red local (C9.15): apagada por defecto.
+    expect(controller.nearbyEnabled, isFalse);
+  });
+
+  test('persiste y recarga la red local (Nearby)', () async {
+    final SettingsController first = SettingsController(store);
+    await first.setNearbyEnabled(true);
+
+    final SettingsController second = SettingsController(store);
+    await second.load();
+    expect(second.nearbyEnabled, isTrue);
+  });
+
+  test('persiste y recarga los ajustes de relay cercano', () async {
+    final SettingsController first = SettingsController(store);
+    await first.setNearbyRelayEnabled(true);
+    await first.setNearbyRelayAudience(RelayAudience.contacts);
+
+    final SettingsController second = SettingsController(store);
+    await second.load();
+    expect(second.nearbyRelayEnabled, isTrue);
+    expect(second.nearbyRelayAudience, RelayAudience.contacts);
+  });
+
+  test('una audiencia desconocida en disco cae a nobody', () async {
+    await store.writeValue(
+      SettingsController.nearbyRelayAudienceKey,
+      'valor-invalido',
+    );
+    final SettingsController controller = SettingsController(store);
+    await controller.load();
+    expect(controller.nearbyRelayAudience, RelayAudience.nobody);
   });
 
   test('persiste y recarga el modo de tema', () async {

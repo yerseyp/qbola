@@ -18,10 +18,14 @@ import 'package:qbola/core/clock/clock.dart';
 import 'package:qbola/core/codec/base32.dart';
 import 'package:qbola/core/errors/domain_errors.dart';
 import 'package:qbola/domain/contracts/crypto_provider.dart';
+import 'package:qbola/domain/contracts/quarantine_repository.dart';
 import 'package:qbola/domain/contracts/relay_client.dart';
 import 'package:qbola/domain/models/envelope.dart';
+import 'package:qbola/domain/models/envelope_constants.dart' show kMinEnvelopeBytes;
 import 'package:qbola/domain/models/identifiers.dart';
+import 'package:qbola/domain/models/quarantined_envelope.dart';
 import 'package:qbola/domain/models/value_types.dart';
+import 'package:qbola/domain/services/envelope_quarantine.dart';
 import 'package:qbola/infra/codec/envelope_codec_v1.dart';
 import 'package:qbola/infra/crypto/libsodium_crypto_provider.dart';
 import 'package:qbola/infra/crypto/sodium_loader.dart';
@@ -84,6 +88,9 @@ class _FakeRelay {
   /// `BLAKE2b256("qbl1-hint" ‖ pub)[0..16]` en Crockford Base32.
   String hintOf(Uint8List pub) =>
       crockfordBase32Encode(_hintBytes(pub));
+
+  /// El mismo hint en hex (formato de columna `bytea` en el relay falso).
+  String hintHexOf(Uint8List pub) => bytesToHex(_hintBytes(pub));
 
   Uint8List _hintBytes(Uint8List pub) {
     final Uint8List digest = _crypto.genericHash(
@@ -283,8 +290,17 @@ class _FakeRelay {
         return _json(
           visible
               .map(
-                (Map<String, Object> e) => <String, Object>{
-                  'payload': _pgBytea(e['payload'] as Uint8List),
+                // `envelope_id` viaja siempre (PK de la fila) para que `fetch`
+                // pueda acusar —de forma inequívoca— una fila ilegible.
+                // `payloadOverride`/`envelopeIdOverride` permiten simular filas
+                // anómalas (p. ej. payload no-String) en los tests.
+                (Map<String, Object> e) => <String, Object?>{
+                  'envelope_id':
+                      e['envelopeIdOverride'] ??
+                      _pgBytea(_bytesFromHex(e['idHex'] as String)),
+                  'payload':
+                      e['payloadOverride'] ??
+                      _pgBytea(e['payload'] as Uint8List),
                 },
               )
               .toList(),
@@ -354,10 +370,52 @@ class _FakeRelay {
   }
 }
 
+/// Repositorio de cuarentena en memoria, con fallo inyectable (P0.2).
+final class _FakeQuarantineRepo implements QuarantineRepository {
+  final Map<String, QuarantinedEnvelope> items = <String, QuarantinedEnvelope>{};
+  bool failAll = false;
+
+  void _guard() {
+    if (failAll) {
+      throw const StorageFailure('cuarentena no disponible');
+    }
+  }
+
+  @override
+  Future<void> save(QuarantinedEnvelope item) async {
+    _guard();
+    items[item.id.value] = item;
+  }
+
+  @override
+  Future<void> update(QuarantinedEnvelope item) async {
+    _guard();
+    items[item.id.value] = item;
+  }
+
+  @override
+  Future<List<QuarantinedEnvelope>> all() async {
+    _guard();
+    return items.values.toList(growable: false);
+  }
+
+  @override
+  Future<void> delete(EnvelopeId id) async => items.remove(id.value);
+
+  @override
+  Future<void> deleteExpired(DateTime now) async {
+    items.removeWhere(
+      (_, QuarantinedEnvelope i) => !i.quarantineExpiresAt.isAfter(now),
+    );
+  }
+
+  @override
+  Future<void> clear() async => items.clear();
+}
+
 // -----------------------------------------------------------------------------
 // Utilidades de test
 // -----------------------------------------------------------------------------
-
 /// Identificador Crockford canónico de 16 bytes, distinto por [seed].
 String _id(int seed) => crockfordBase32Encode(
   List<int>.generate(16, (int i) => (seed * 37 + i * 7 + 1) & 0xff),
@@ -385,6 +443,35 @@ Envelope _envelope({
   ephemeralPublicKey: Uint8List.fromList(List<int>.filled(32, 3)),
   nonce: Uint8List.fromList(List<int>.filled(24, 5)),
 );
+
+/// Hex (32 chars) de los 16 bytes del identificador [seed].
+String _idHex(int seed) => bytesToHex(
+  Uint8List.fromList(
+    List<int>.generate(16, (int i) => (seed * 37 + i * 7 + 1) & 0xff),
+  ),
+);
+
+/// Fila cruda del relay, para simular sobres ilegibles/anómalos en `fetch`.
+///
+/// `payloadOverride`/`envelopeIdOverride` permiten que el GET devuelva algo que
+/// **no** es un String (p. ej. un `int`), como haría un backend inesperado.
+Map<String, Object> _rawRow({
+  required int idSeed,
+  required String recipientHex,
+  required Uint8List payload,
+  String senderHex = 'aa',
+  Object? payloadOverride,
+  Object? envelopeIdOverride,
+}) => <String, Object>{
+  'idHex': _idHex(idSeed),
+  'recipientHex': recipientHex,
+  'senderHex': senderHex,
+  'payload': payload,
+  'createdAt': '2026-01-01T11:00:00.000Z',
+  'expiresAt': '2026-01-01T13:00:00.000Z',
+  'payloadOverride': ?payloadOverride,
+  'envelopeIdOverride': ?envelopeIdOverride,
+};
 
 void main() {
   late LibsodiumCryptoProvider crypto;
@@ -417,6 +504,7 @@ void main() {
     RawKeyPair? keys,
     Duration pollInterval = const Duration(milliseconds: 10),
     int maxEnvelopeSizeBytes = 65740,
+    EnvelopeQuarantine? quarantine,
   }) {
     final RawKeyPair kp =
         keys ?? crypto.signingKeyPairFromSeed(crypto.secureRandomBytes(32));
@@ -443,6 +531,7 @@ void main() {
       pollInterval: pollInterval,
       maxEnvelopeSizeBytes: maxEnvelopeSizeBytes,
       useRealtime: false,
+      quarantine: quarantine,
     );
     return (client: client, store: st, keys: kp);
   }
@@ -713,5 +802,148 @@ void main() {
     expect(relay.devices, hasLength(1)); // mismo dispositivo, no se duplica
 
     await second.client.dispose();
+  });
+
+  group('P0.1 · fetch acusa solo lo estructural (rompe el bucle)', () {
+    test('fila estructuralmente inválida: se acusa y deja de redescargarse', () async {
+      final b = node(pollInterval: const Duration(hours: 1));
+      await b.client.start();
+
+      relay.envelopes.add(
+        _rawRow(
+          idSeed: 11,
+          recipientHex: relay.hintHexOf(b.keys.publicKey),
+          payload: Uint8List.fromList(List<int>.filled(10, 7)), // < mínimo
+        ),
+      );
+
+      expect(await b.client.fetch(), isEmpty);
+      expect(relay.envelopes, isEmpty); // acusada: borrada del buzón
+
+      // Segundo ciclo: ya no se redescarga (no hay bucle durante el TTL).
+      expect(await b.client.fetch(), isEmpty);
+      expect(relay.envelopes, isEmpty);
+
+      await b.client.dispose();
+    });
+
+    test('versión no soportada: NO se acusa (cuarentena)', () async {
+      final b = node(pollInterval: const Duration(hours: 1));
+      await b.client.start();
+
+      final Uint8List payload = Uint8List(kMinEnvelopeBytes);
+      payload[0] = 2; // versión desconocida
+      relay.envelopes.add(
+        _rawRow(
+          idSeed: 12,
+          recipientHex: relay.hintHexOf(b.keys.publicKey),
+          payload: payload,
+        ),
+      );
+
+      expect(await b.client.fetch(), isEmpty);
+      expect(relay.envelopes, hasLength(1)); // conservada (no se destruye)
+
+      await b.client.dispose();
+    });
+
+    test('payload no-String: NO se acusa (no se identifica con seguridad)', () async {
+      final b = node(pollInterval: const Duration(hours: 1));
+      await b.client.start();
+
+      relay.envelopes.add(
+        _rawRow(
+          idSeed: 13,
+          recipientHex: relay.hintHexOf(b.keys.publicKey),
+          payload: Uint8List(4),
+          payloadOverride: 12345, // el backend devolvió algo que no es bytea
+        ),
+      );
+
+      expect(await b.client.fetch(), isEmpty);
+      expect(relay.envelopes, hasLength(1)); // conservada
+
+      await b.client.dispose();
+    });
+
+    test('sin envelope_id legible: NO se acusa a ciegas', () async {
+      final b = node(pollInterval: const Duration(hours: 1));
+      await b.client.start();
+
+      relay.envelopes.add(
+        _rawRow(
+          idSeed: 14,
+          recipientHex: relay.hintHexOf(b.keys.publicKey),
+          payload: Uint8List.fromList(List<int>.filled(10, 7)),
+          envelopeIdOverride: 999,
+        ),
+      );
+
+      expect(await b.client.fetch(), isEmpty);
+      expect(relay.envelopes, hasLength(1)); // conservada
+
+      await b.client.dispose();
+    });
+  });
+
+  group('P0.2 · fetch traslada custodia (cuarentena)', () {
+    EnvelopeQuarantine engine(_FakeQuarantineRepo repo) => EnvelopeQuarantine(
+      repository: repo,
+      clock: clock,
+      appBuild: 0,
+      identityFingerprint: 'me',
+    );
+
+    test('versión no soportada: se custodia localmente y se acusa el relay',
+        () async {
+      final repo = _FakeQuarantineRepo();
+      final b = node(
+        pollInterval: const Duration(hours: 1),
+        quarantine: engine(repo),
+      );
+      await b.client.start();
+
+      final Uint8List payload = Uint8List(kMinEnvelopeBytes);
+      payload[0] = 2; // versión desconocida → cuarentena
+      relay.envelopes.add(
+        _rawRow(
+          idSeed: 21,
+          recipientHex: relay.hintHexOf(b.keys.publicKey),
+          payload: payload,
+        ),
+      );
+
+      expect(await b.client.fetch(), isEmpty);
+      expect(repo.items, hasLength(1)); // custodiado localmente
+      expect(relay.envelopes, isEmpty); // acusado: traslado de custodia
+
+      await b.client.dispose();
+    });
+
+    test('si la custodia falla: NO se acusa y la fila queda en el relay',
+        () async {
+      final repo = _FakeQuarantineRepo()..failAll = true;
+      final b = node(
+        pollInterval: const Duration(hours: 1),
+        quarantine: engine(repo),
+      );
+      await b.client.start();
+
+      final Uint8List payload = Uint8List(kMinEnvelopeBytes);
+      payload[0] = 2;
+      relay.envelopes.add(
+        _rawRow(
+          idSeed: 22,
+          recipientHex: relay.hintHexOf(b.keys.publicKey),
+          payload: payload,
+        ),
+      );
+
+      expect(await b.client.fetch(), isEmpty);
+      expect(repo.items, isEmpty);
+      expect(relay.envelopes, hasLength(1)); // permanece para reintento
+
+      await b.client.dispose();
+    });
   });
 }
