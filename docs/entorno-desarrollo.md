@@ -250,6 +250,9 @@ algunos son irrecuperables o muy incómodos de rehacer. Se copiaron a
 | Config de GitHub CLI | `C:\Users\yerse\AppData\Roaming\GitHub CLI` | `hosts.yml` guarda el token OAuth → evita repetir `gh auth login`. **Contiene credenciales.** |
 | Config de Supabase CLI | `C:\Users\yerse\.supabase` | Solo tiene `telemetry.json`: el CLI **no** guarda ahí el token, así que **habrá que repetir `supabase login`**. Se copió igual por completitud. |
 | `~\.gitconfig` | `C:\Users\yerse\.gitconfig` | Nombre/correo de los commits. |
+| **Memoria de Trae** | `C:\Users\yerse\.trae\memory` | El contexto de **todos** tus proyectos (Pronet, QuantTrade, superagro, apppizzas…). Sin esto el IDE arranca sin historial: Trae indexa la memoria **por ruta**, así que debe devolverse en la misma ruta del perfil. |
+| Plugins, skills y ajustes de Trae | `C:\Users\yerse\.trae\{plugins,skills,mcps,permission,argv.json,plugin-config.json,skill-config.json,installed-plugins.json,trae-jwt-token}` | Plugins/skills instalados y configuración del IDE. |
+| Claves de depuración USB | `C:\Users\yerse\.android\adbkey` y `adbkey.pub` | Autorización de tu teléfono por USB; sin ellas hay que reautorizar el dispositivo. |
 | Secretos locales del repo | `qbola-b9137-firebase-adminsdk-*.json` y `android/app/google-services.json` | Ya viajan **dentro** de la copia del proyecto (están en `.gitignore`, no van a GitHub). Sin ellos el push (FCM) queda inactivo hasta descargarlos de nuevo de Firebase. |
 
 **No hace falta copiar** (se reinstala o se regenera solo): Flutter SDK,
@@ -270,11 +273,19 @@ el contexto del proyecto vive **dentro del repositorio**, en
 
 ## 7. Checklist rápido post-reinstalación
 
+> **Antes de formatear:** si formateas también `D:`, se pierde **todo** lo de §6 y
+> el propio proyecto. GitHub solo tiene el código versionado (sin los secretos de
+> Firebase, sin el APK, sin `build/`). **Copia `D:\qbola` y `D:\qbola-entorno` a un
+> disco externo o a la nube** antes de empezar.
+
+- [ ] **Copiar `D:\qbola` y `D:\qbola-entorno` a un disco externo/nube** ← lo primero
 - [ ] Git, Flutter, Android SDK, JDK 17, Node, Trae, `gh` instalados
 - [ ] `flutter doctor -v` sin errores de toolchain Android
 - [ ] `D:\qbola-entorno\debug.keystore` devuelto a `C:\Users\yerse\.android\debug.keystore`
+- [ ] `D:\qbola-entorno\android-keys\adbkey` y `adbkey.pub` devueltos a `C:\Users\yerse\.android\`
 - [ ] `D:\qbola-entorno\GitHub CLI` devuelto a `C:\Users\yerse\AppData\Roaming\GitHub CLI`
 - [ ] `D:\qbola-entorno\gitconfig` devuelto a `C:\Users\yerse\.gitconfig`
+- [ ] `D:\qbola-entorno\trae\memory` devuelto a `C:\Users\yerse\.trae\memory` (y el resto de `D:\qbola-entorno\trae\` a `C:\Users\yerse\.trae\`)
 - [ ] `supabase login` (el token no se puede copiar)
 - [ ] `cd D:\qbola` → `flutter pub get` → `dart run build_runner build --delete-conflicting-outputs`
 - [ ] `flutter analyze` limpio y `flutter test` en verde
